@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>NavIC DME Recovery Lab</title>
+    <link rel="stylesheet" href="/src/style.css" />
+  </head>
+  <body>
+    <main>
+      <header class="masthead">
+        <div><span class="eyebrow">NAVIC L5 / DME MITIGATION</span><h1>Recovery Lab</h1><p>Inspect the interference, test wavelets, and see what the receiver keeps instead of throwing away.</p></div>
+        <div class="status"><span class="status-dot"></span><span id="status">Connecting to simulation API</span></div>
+      </header>
+      <section class="workspace">
+        <aside class="controls">
+          <div class="section-label">Experiment</div>
+          <label>Samples<select id="samples"><option>4096</option><option selected>8192</option><option>16384</option></select></label>
+          <label>IF frequency <output id="if-frequency-value">250 kHz</output><input id="if-frequency" type="range" min="50" max="900" value="250" step="10" /></label>
+          <label>AWGN SNR <output id="snr-value">-10 dB</output><input id="snr" type="range" min="-25" max="5" value="-10" step="1" /></label>
+          <div class="section-label">DME event</div>
+          <label>DME power <output id="dme-snr-value">18 dB</output><input id="dme-snr" type="range" min="6" max="30" value="18" /></label>
+          <label>Pulse width <output id="width-value">14 samples</output><input id="width" type="range" min="4" max="40" value="14" /></label>
+          <label>Pulse spacing <output id="spacing-value">49 samples</output><input id="spacing" type="range" min="20" max="100" value="49" /></label>
+          <label>Number of events <output id="events-value">3</output><input id="events" type="range" min="1" max="6" value="3" /></label>
+          <div class="section-label">Detector and recovery</div>
+          <label>Wavelet family<select id="wavelet"><option selected>haar</option><option>db2</option><option>db4</option><option>sym4</option><option>coif2</option></select></label>
+          <label>Decomposition level <output id="level-value">3</output><input id="level" type="range" min="1" max="5" value="3" /></label>
+          <label>Threshold scale <output id="threshold-value">7</output><input id="threshold" type="range" min="3" max="12" value="7" step="0.5" /></label>
+          <label>Guard samples <output id="guard-value">5</output><input id="guard" type="range" min="0" max="20" value="5" /></label>
+          <label>Output method<select id="mitigation"><option value="reconstruct">NavIC-aware reconstruction</option><option value="shrink" selected>Wavelet shrinkage</option><option value="blank">Hard blanking</option><option value="soft">Soft weighting</option></select></label>
+          <button id="run">Run matched experiment</button>
+          <p class="control-note">Every chart and metric below comes from the same generated trial and parameter set.</p>
+        </aside>
+        <section class="results">
+          <div class="metric-grid" id="metrics"></div>
+          <div class="scene-card"><div class="card-heading"><div><span class="section-label">3D signal model</span><h2>Input, recovered output, and contamination</h2></div><span class="hint">Drag to orbit · scroll to zoom</span></div><div id="scene"></div><div class="legend"><span><i class="input-key"></i>input</span><span><i class="output-key"></i>output</span><span><i class="dme-key"></i>DME</span><span><i class="error-key"></i>recovery error</span></div></div>
+          <div class="chart-grid"><article><div class="card-heading"><h2>Detector evidence</h2><span id="score-label"></span></div><canvas id="evidence"></canvas></article><article><div class="card-heading"><h2>Output comparison</h2><span id="mse-label"></span></div><canvas id="comparison"></canvas></article></div>
+          <article class="explanation"><div class="section-label">What was recovered</div><h2>The missing samples are estimated from the known NavIC structure</h2><p>The reconstruction path fits the expected spread-code carrier model using only samples that were not detected as DME. It then replaces contaminated samples with that estimate. This is different from zero blanking: the receiver receives a plausible NavIC contribution throughout the pulse interval, while the DME energy is excluded from the fitted model.</p></article>
+        </section>
+      </section>
+    </main>
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>
