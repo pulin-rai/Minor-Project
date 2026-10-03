@@ -32,12 +32,23 @@
 
       <section class="scene-panel">
         <div class="panel-heading"><div><p class="eyebrow">3D DETECTION SPACE</p><h2>Signal, evidence, and contamination</h2></div><p class="legend-note">Cyan received · pale clean model · amber evidence · coral truth · mint mask</p></div>
+        <p class="scene-caption"><b>Horizontal axis</b> is time. <b>Vertical axis</b> is normalized amplitude or evidence. <b>Depth</b> separates the signal layers so they can be compared without hiding one another. Rotate the scene to inspect overlaps.</p>
         <div id="scene"></div>
       </section>
 
       <section class="guide-grid">
         <article class="guide-panel"><p class="eyebrow">HOW TO READ THE 3D SCENE</p><h2>Five layers, one timeline</h2><div class="legend-list"><div><i class="swatch cyan"></i><span><b>Received</b> Noisy signal entering the detector.</span></div><div><i class="swatch pale"></i><span><b>Clean model</b> The simulated signal before noise and DME.</span></div><div><i class="swatch amber"></i><span><b>Wavelet evidence</b> Higher peaks mean stronger transient evidence.</span></div><div><i class="swatch coral"></i><span><b>DME truth</b> Where interference was actually injected.</span></div><div><i class="swatch mint"></i><span><b>Detector mask</b> What the selected detector marked as DME.</span></div></div></article>
         <article class="guide-panel"><p class="eyebrow">HOW TO READ THE METRICS</p><h2>Good detection is a balance</h2><div class="definition-list"><div><b>Detection probability</b><span>True contaminated samples found. Higher is better.</span></div><div><b>False alarm rate</b><span>Clean samples marked by mistake. Lower is better.</span></div><div><b>Event detection</b><span>Complete injected pulse pairs found.</span></div><div><b>Marked samples</b><span>Total samples selected for investigation.</span></div></div></article>
+      </section>
+
+      <section class="protocol-section">
+        <div class="section-heading"><p class="eyebrow">MODEL CARD</p><h2>How the learned detector was trained and tested</h2><p>The page uses a fixed checkpoint. These are the conditions behind the headline performance, so the result has context instead of looking like an unexplained percentage.</p></div>
+        <div class="protocol-grid">
+          <article class="protocol-card"><p class="protocol-label">TRAINING SET</p><strong>500 trials</strong><span>2,048 samples each · 8 epochs · batch size 16</span><span>SNR −20 to −5 dB · DME power 12 to 24 dB</span><span>Pulse width 8–24 · spacing 30–70 samples · 1–5 events</span></article>
+          <article class="protocol-card"><p class="protocol-label">VALIDATION SET</p><strong>100 trials</strong><span>Separate random seeds and noise realizations</span><span>Used only to select the operating threshold</span><span>Target constraint: false alarm rate at or below 2%</span></article>
+          <article class="protocol-card"><p class="protocol-label">HELD-OUT TEST SET</p><strong>100 trials</strong><span>Never used to update model weights or threshold</span><span>Reported result: 94.0% detection · 1.81% false alarms</span><span>Wavelet inputs: Haar + db4, stationary level 3</span></article>
+        </div>
+        <div class="flow-strip"><span><b>1</b> Simulate</span><i>→</i><span><b>2</b> Transform with wavelets</span><i>→</i><span><b>3</b> Predict contaminated samples</span><i>→</i><span><b>4</b> Compare with injected truth</span></div>
       </section>
 
       <section class="lower-grid">
