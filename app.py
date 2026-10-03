@@ -1,0 +1,183 @@
+"""Interactive detection-only wavelet workbench."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import numpy as np
+import plotly.graph_objects as go
+import streamlit as st
+import torch
+from plotly.subplots import make_subplots
+
+from dme_sim.core import SimulationConfig, amplitude_detector, generate_trial, wavelet_detector
+from dme_sim.wavelet_model import event_metrics, expand_mask, make_wavelet_feature_bank, make_wavelet_features
+from dme_sim.wavelet_sequence import WaveletSequenceDetector
+
+
+ROOT = Path(__file__).resolve().parent
+CHECKPOINT = ROOT / "outputs" / "wavelet_sequence_detector.pt"
+MODEL_WAVELETS = ["haar", "db4"]
+MODEL_LEVEL = 3
+
+st.set_page_config(page_title="DME Wavelet Detection Workbench", page_icon="~", layout="wide")
+
+
+@st.cache_resource
+def load_model():
+    if not CHECKPOINT.exists():
+        return None
+    checkpoint = torch.load(CHECKPOINT, map_location="cpu", weights_only=False)
+    model = WaveletSequenceDetector(input_channels=len(MODEL_WAVELETS) * 6)
+    model.load_state_dict(checkpoint["model_state"])
+    model.eval()
+    return model, checkpoint
+
+
+def stft_magnitude(signal: np.ndarray, sample_rate: float) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    frame = min(128, signal.size)
+    step = max(1, frame // 2)
+    starts = np.arange(0, max(1, signal.size - frame + 1), step)
+    windows = np.stack([signal[start : start + frame] for start in starts])
+    spectrum = np.fft.rfft(windows * np.hanning(frame), axis=1)
+    magnitude = 20 * np.log10(np.abs(spectrum) + 1e-8)
+    frequencies = np.fft.rfftfreq(frame, 1 / sample_rate)
+    return starts / sample_rate * 1000, frequencies / 1000, magnitude.T
+
+
+def waveform_figure(trial, mask: np.ndarray, detector_name: str) -> go.Figure:
+    sample_rate = 4.092e6
+    time = np.arange(trial.received.size) / sample_rate * 1000
+    figure = go.Figure()
+    figure.add_trace(go.Scattergl(x=time, y=trial.received, name="Received", line={"color": "#4ca6c8", "width": 1}))
+    figure.add_trace(go.Scattergl(x=time, y=trial.clean, name="Clean reference", line={"color": "#dce7df", "width": 1}))
+    figure.add_trace(go.Scattergl(x=time, y=mask.astype(float) * np.max(np.abs(trial.received)), name=f"{detector_name} mask", line={"color": "#e46d78", "width": 2}, opacity=0.35))
+    for start, end in trial.truth_events:
+        figure.add_vrect(x0=start / sample_rate * 1000, x1=end / sample_rate * 1000, fillcolor="#e46d78", opacity=0.12, line_width=0)
+    figure.update_layout(height=430, template="plotly_dark", margin={"l": 10, "r": 10, "t": 35, "b": 10}, title="Received signal, clean reference, and detected DME regions", xaxis_title="Time (ms)", yaxis_title="Amplitude", legend={"orientation": "h"})
+    return figure
+
+
+def spectrogram_figure(trial) -> go.Figure:
+    times, frequencies, magnitude = stft_magnitude(trial.received, 4.092e6)
+    figure = go.Figure(go.Heatmap(x=times, y=frequencies, z=magnitude, colorscale="Viridis", colorbar={"title": "dB"}))
+    figure.update_layout(height=430, template="plotly_dark", margin={"l": 10, "r": 10, "t": 35, "b": 10}, title="Input time-frequency energy", xaxis_title="Time (ms)", yaxis_title="Frequency (kHz)")
+    return figure
+
+
+def evidence_figure(trial, score: np.ndarray, mask: np.ndarray, label: str) -> go.Figure:
+    time = np.arange(trial.received.size) / 4.092e6 * 1000
+    normalized_score = score / (np.percentile(score, 99.5) + 1e-8)
+    normalized_score = np.clip(normalized_score, 0, 1.2)
+    figure = make_subplots(rows=2, cols=1, shared_xaxes=True, vertical_spacing=0.08, subplot_titles=(label, "Ground truth and applied mask"))
+    figure.add_trace(go.Scattergl(x=time, y=normalized_score, name="Detector evidence", line={"color": "#f0a35b"}), row=1, col=1)
+    figure.add_trace(go.Scattergl(x=time, y=trial.truth_mask.astype(float), name="DME truth", line={"color": "#e46d78", "shape": "hv"}), row=2, col=1)
+    figure.add_trace(go.Scattergl(x=time, y=mask.astype(float), name="Detected mask", line={"color": "#3fd4a5", "shape": "hv"}), row=2, col=1)
+    figure.update_layout(height=520, template="plotly_dark", margin={"l": 10, "r": 10, "t": 55, "b": 10}, legend={"orientation": "h"})
+    figure.update_yaxes(range=[-0.05, 1.25], row=2, col=1)
+    figure.update_xaxes(title_text="Time (ms)", row=2, col=1)
+    return figure
+
+
+def feature_figure(trial) -> go.Figure:
+    features = make_wavelet_features(trial.received, "db4", level=3, pair_spacing=49, pulse_width=14)
+    names = ["Envelope", "Detail 1", "Detail 2", "Detail 3", "Smoothed energy", "Pair support"]
+    time = np.arange(trial.received.size) / 4.092e6 * 1000
+    figure = go.Figure()
+    for index, name in enumerate(names):
+        figure.add_trace(go.Scattergl(x=time, y=features[:, index], name=name, visible="legendonly" if index else True))
+    figure.update_layout(height=430, template="plotly_dark", margin={"l": 10, "r": 10, "t": 35, "b": 10}, title="db4 wavelet feature channels", xaxis_title="Time (ms)", yaxis_title="Robust normalized feature", legend={"orientation": "h"})
+    return figure
+
+
+def metrics(mask: np.ndarray, trial) -> dict[str, float]:
+    event = event_metrics(mask, trial.truth_mask, trial.truth_events)
+    return {
+        "Detection probability": float(np.mean(mask[trial.truth_mask])),
+        "False alarm rate": float(np.mean(mask[~trial.truth_mask])),
+        "Marked samples": float(np.mean(mask)),
+        "Event detection": event["event_detection_rate"],
+        "False events": event["false_event_count"],
+    }
+
+
+def detect(trial, detector_name: str, pair_spacing: int, pulse_width: int, threshold_scale: float, guard: int):
+    if detector_name == "amplitude":
+        return amplitude_detector(trial.received, guard=guard)
+    if detector_name in {"db2", "db4"}:
+        return wavelet_detector(trial.received, detector_name, level=3, threshold_scale=threshold_scale, guard=guard)
+    loaded = load_model()
+    if loaded is None:
+        raise FileNotFoundError(f"Missing trained checkpoint: {CHECKPOINT}")
+    model, checkpoint = loaded
+    features = make_wavelet_feature_bank(trial.received, checkpoint["wavelets"], checkpoint["level"], pair_spacing, pulse_width)
+    with torch.no_grad():
+        probabilities = torch.sigmoid(model(torch.from_numpy(features.T).unsqueeze(0))).squeeze(0).numpy()
+    mask = expand_mask(probabilities >= checkpoint["threshold"], checkpoint.get("guard", 2))
+    return mask, probabilities
+
+
+def main() -> None:
+    st.title("DME Wavelet Detection Workbench")
+    st.caption("One matched simulation trial, four detectors, and linked evidence views. This page detects interference only; it does not recover or modify the signal.")
+    with st.sidebar.form("controls"):
+        st.header("Trial controls")
+        samples = st.select_slider("Samples", options=[2048, 4096, 8192], value=4096)
+        snr_db = st.slider("AWGN SNR (dB)", -25.0, 5.0, -10.0, 1.0)
+        dme_snr_db = st.slider("DME power above signal (dB)", 6.0, 30.0, 18.0, 1.0)
+        dme_width = st.slider("Pulse width (samples)", 6, 30, 14)
+        dme_spacing = st.slider("Pulse spacing (samples)", 30, 80, 49)
+        dme_events = st.slider("DME pulse pairs", 1, 6, 3)
+        seed = st.number_input("Random seed", min_value=0, max_value=99999999, value=20260930, step=1)
+        detector_name = st.selectbox("Active detector", ["learned wavelet", "db4", "db2", "amplitude"])
+        threshold_scale = st.slider("Classical wavelet threshold", 3.0, 12.0, 7.0, 0.5)
+        guard = st.slider("Classical guard (samples)", 0, 20, 5)
+        submitted = st.form_submit_button("Generate matched trial", type="primary", use_container_width=True)
+    if "trial_parameters" not in st.session_state or submitted:
+        st.session_state.trial_parameters = (samples, snr_db, dme_snr_db, dme_width, dme_spacing, dme_events, int(seed))
+    samples, snr_db, dme_snr_db, dme_width, dme_spacing, dme_events, seed = st.session_state.trial_parameters
+    config = SimulationConfig(samples=samples, dme_width=dme_width, dme_spacing=dme_spacing, dme_events=dme_events)
+    trial = generate_trial(config, np.random.default_rng(seed), snr_db, dme_snr_db)
+    active_name = detector_name.replace(" ", "_")
+    if detector_name == "learned wavelet" and load_model() is None:
+        st.error("The trained wavelet checkpoint is missing. Run train_wavelet_sequence.py first.")
+        return
+    mask, score = detect(trial, active_name, dme_spacing, dme_width, threshold_scale, guard)
+    current_metrics = metrics(mask, trial)
+    metric_columns = st.columns(5)
+    for column, (label, value) in zip(metric_columns, current_metrics.items()):
+        format_value = f"{value:.1%}" if "probability" in label or "rate" in label or "detection" in label else f"{value:.3f}"
+        column.metric(label, format_value)
+    st.info(f"Active detector: {detector_name} | SNR: {snr_db:.1f} dB | DME: {dme_snr_db:.1f} dB | Seed: {seed}")
+    overview, evidence, comparison = st.tabs(["Signal overview", "Wavelet evidence", "Detector comparison"])
+    with overview:
+        left, right = st.columns(2)
+        with left:
+            st.plotly_chart(spectrogram_figure(trial), use_container_width=True)
+        with right:
+            st.plotly_chart(waveform_figure(trial, mask, detector_name), use_container_width=True)
+    with evidence:
+        st.plotly_chart(evidence_figure(trial, score, mask, f"{detector_name} evidence"), use_container_width=True)
+        st.plotly_chart(feature_figure(trial), use_container_width=True)
+    with comparison:
+        rows = []
+        for name in ("amplitude", "db2", "db4"):
+            comparison_mask, _ = detect(trial, name, dme_spacing, dme_width, threshold_scale, guard)
+            result = metrics(comparison_mask, trial)
+            result["Detector"] = name
+            rows.append(result)
+        if load_model() is not None:
+            learned_mask, _ = detect(trial, "learned_wavelet", dme_spacing, dme_width, threshold_scale, guard)
+            result = metrics(learned_mask, trial)
+            result["Detector"] = "learned wavelet"
+            rows.append(result)
+        st.dataframe(rows, use_container_width=True, hide_index=True)
+        figure = go.Figure()
+        for row in rows:
+            figure.add_trace(go.Bar(name=row["Detector"], x=["Detection", "False alarm", "Event detection"], y=[row["Detection probability"], row["False alarm rate"], row["Event detection"]]))
+        figure.update_layout(barmode="group", height=400, template="plotly_dark", title="Detector comparison on this exact trial", yaxis={"range": [0, 1], "title": "Rate"})
+        st.plotly_chart(figure, use_container_width=True)
+
+
+if __name__ == "__main__":
+    main()

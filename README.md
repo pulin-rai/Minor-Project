@@ -40,6 +40,21 @@ Use fewer trials for a quick run:
 python run_simulation.py --trials 6
 ```
 
+## Open the visualization workbench
+
+```powershell
+streamlit run app.py
+```
+
+The workbench is detection-only. It lets you regenerate a matched trial, change SNR and DME parameters, choose amplitude, `db2`, `db4`, or the learned wavelet detector, and inspect:
+
+- Interactive received-signal and clean-reference waveform
+- DME truth regions and detector mask overlays
+- Time-frequency spectrogram
+- Multiscale `db4` feature channels
+- Detector evidence and mask timeline
+- Same-trial comparison table and rate chart
+
 ## Train the wavelet detector
 
 The primary learned detector is a temporal model whose inputs are wavelet-derived channels from Haar and `db4` transforms. It never receives the raw waveform directly. The model learns how DME energy develops across neighboring samples and predicts a contamination probability for every sample.
