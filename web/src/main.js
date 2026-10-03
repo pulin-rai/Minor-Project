@@ -29,13 +29,20 @@ function query() {
 
 function renderMetrics(metrics) {
   const values = [
-    ["Detection", `${(metrics.detection_probability * 100).toFixed(1)}%`],
-    ["False alarm", `${(metrics.false_alarm_rate * 100).toFixed(2)}%`],
-    ["Marked samples", `${(metrics.marked_ratio * 100).toFixed(1)}%`],
-    ["Event detection", `${(metrics.event_detection_rate * 100).toFixed(1)}%`],
-    ["False events", metrics.false_event_count.toFixed(1)],
+    ["Detection", `${(metrics.detection_probability * 100).toFixed(1)}%`, "contaminated samples found"],
+    ["False alarm", `${(metrics.false_alarm_rate * 100).toFixed(2)}%`, "clean samples marked"],
+    ["Marked samples", `${(metrics.marked_ratio * 100).toFixed(1)}%`, "of the whole signal"],
+    ["Event detection", `${(metrics.event_detection_rate * 100).toFixed(1)}%`, "complete pulse pairs found"],
+    ["False events", metrics.false_event_count.toFixed(1), "extra detected regions"],
   ];
-  $("metrics").innerHTML = values.map(([label, value]) => `<div class="metric"><span>${label}</span><strong>${value}</strong></div>`).join("");
+  $("metrics").innerHTML = values.map(([label, value, hint]) => `<div class="metric"><span>${label}</span><strong>${value}</strong><small>${hint}</small></div>`).join("");
+}
+
+function renderSummary(metrics, detector) {
+  const detection = (metrics.detection_probability * 100).toFixed(1);
+  const falseAlarm = (metrics.false_alarm_rate * 100).toFixed(2);
+  const events = (metrics.event_detection_rate * 100).toFixed(1);
+  $("trial-summary").innerHTML = `<b>${detector}</b> found <b>${detection}%</b> of contaminated samples and <b>${events}%</b> of complete DME pairs. It marked <b>${falseAlarm}%</b> of clean samples by mistake. Compare the coral truth lines with the mint mask lines in the 3D scene: overlap is a hit; mint without coral is a false alarm.`;
 }
 
 function line(points, color, opacity = 0.9, width = 1.5) {
@@ -124,6 +131,7 @@ async function run() {
     if (!response.ok) throw new Error(`API ${response.status}`);
     const data = await response.json();
     renderMetrics(data.metrics);
+    renderSummary(data.metrics, data.detector);
     buildScene(data);
     $("score-label").textContent = data.score_label;
     drawChart($("evidence"), [data.samples.score, data.samples.truth, data.samples.mask], ["#f0ad63", "#e36e79", "#59d6a6"], ["wavelet evidence", "DME truth", "detector mask"], "evidence");

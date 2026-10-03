@@ -28,10 +28,16 @@
       </section>
 
       <section class="metric-grid" id="metrics"></section>
+      <p class="trial-summary" id="trial-summary">Generate a trial to see how the detector performed.</p>
 
       <section class="scene-panel">
         <div class="panel-heading"><div><p class="eyebrow">3D DETECTION SPACE</p><h2>Signal, evidence, and contamination</h2></div><p class="legend-note">Cyan received · pale clean model · amber evidence · coral truth · mint mask</p></div>
         <div id="scene"></div>
+      </section>
+
+      <section class="guide-grid">
+        <article class="guide-panel"><p class="eyebrow">HOW TO READ THE 3D SCENE</p><h2>Five layers, one timeline</h2><div class="legend-list"><div><i class="swatch cyan"></i><span><b>Received</b> Noisy signal entering the detector.</span></div><div><i class="swatch pale"></i><span><b>Clean model</b> The simulated signal before noise and DME.</span></div><div><i class="swatch amber"></i><span><b>Wavelet evidence</b> Higher peaks mean stronger transient evidence.</span></div><div><i class="swatch coral"></i><span><b>DME truth</b> Where interference was actually injected.</span></div><div><i class="swatch mint"></i><span><b>Detector mask</b> What the selected detector marked as DME.</span></div></div></article>
+        <article class="guide-panel"><p class="eyebrow">HOW TO READ THE METRICS</p><h2>Good detection is a balance</h2><div class="definition-list"><div><b>Detection probability</b><span>True contaminated samples found. Higher is better.</span></div><div><b>False alarm rate</b><span>Clean samples marked by mistake. Lower is better.</span></div><div><b>Event detection</b><span>Complete injected pulse pairs found.</span></div><div><b>Marked samples</b><span>Total samples selected for investigation.</span></div></div></article>
       </section>
 
       <section class="lower-grid">
