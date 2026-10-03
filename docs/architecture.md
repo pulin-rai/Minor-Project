@@ -1,24 +1,16 @@
-# System Architecture
+# Detection Architecture
 
-```mermaid
-flowchart TD
-    A[Simulated NavIC-like BPSK IF] --> B[Add AWGN]
-    B --> C[Add DME pulse pairs]
-    C --> D[Received samples x n]
-    D --> E{Detector comparison}
-    E --> F[Amplitude energy detector]
-    E --> G[db2 stationary wavelet]
-    E --> H[db4 stationary wavelet]
-    F --> I[Candidate contamination mask]
-    G --> I
-    H --> I
-    I --> J[Guard and localize event]
-    J --> K[Binary selective blanking]
-    K --> L[FFT correlation acquisition]
-    L --> M[Detection and preservation metrics]
-    M --> N[Plots and Markdown report]
+```text
+SimulationConfig
+    -> generate_trial()
+    -> received signal + truth_mask
+    -> stationary-wavelet feature bank
+    -> temporal detection model
+    -> Boolean DME mask
+    -> sample and event metrics
+    -> CSV and Markdown report
 ```
 
-## Current boundary
+The learned detector uses Haar and Daubechies-4 stationary-wavelet features. The raw waveform is not supplied to the learned model. The simulator's `truth_mask` is used only as a training/evaluation label.
 
-The current receiver stage proves acquisition robustness using a known local reference. It does not yet model satellite geometry, pseudoranges, navigation-message decoding, or a position solution. Those are the next-stage additions required before reporting real positioning error.
+The project currently stops at DME detection. Signal recovery, acquisition, code/carrier tracking, navigation messages, satellite geometry, and position estimation are future work.

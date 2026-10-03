@@ -1,0 +1,128 @@
+"""Train a temporal detector on stationary-wavelet feature sequences."""
+
+from __future__ import annotations
+
+import argparse
+from pathlib import Path
+import pickle
+
+import numpy as np
+import torch
+from torch import nn
+from torch.utils.data import DataLoader, Dataset
+
+from dme_sim.core import SimulationConfig, generate_trial
+from dme_sim.wavelet_model import expand_mask, make_wavelet_feature_bank
+from dme_sim.wavelet_sequence import WaveletSequenceDetector
+
+
+class WaveletDataset(Dataset[tuple[torch.Tensor, torch.Tensor]]):
+    def __init__(self, count: int, samples: int, seed: int, wavelets: list[str], level: int) -> None:
+        self.count = count
+        self.samples = samples
+        self.seed = seed
+        self.wavelets = wavelets
+        self.level = level
+
+    def __len__(self) -> int:
+        return self.count
+
+    def __getitem__(self, index: int) -> tuple[torch.Tensor, torch.Tensor]:
+        rng = np.random.default_rng(self.seed + index * 104729)
+        config = SimulationConfig(
+            samples=self.samples,
+            if_frequency=int(rng.integers(150_000, 500_001)),
+            dme_width=int(rng.integers(8, 25)),
+            dme_spacing=int(rng.integers(30, 71)),
+            dme_events=int(rng.integers(1, 6)),
+        )
+        trial = generate_trial(config, rng, float(rng.uniform(-20.0, -5.0)), float(rng.uniform(12.0, 24.0)))
+        features = make_wavelet_feature_bank(trial.received, self.wavelets, self.level, config.dme_spacing, config.dme_width)
+        return torch.from_numpy(features.T), torch.from_numpy(trial.truth_mask.astype(np.float32))
+
+
+def dice_loss(logits: torch.Tensor, target: torch.Tensor) -> torch.Tensor:
+    probabilities = torch.sigmoid(logits)
+    intersection = (probabilities * target).sum(dim=1)
+    denominator = probabilities.sum(dim=1) + target.sum(dim=1)
+    return (1.0 - (2.0 * intersection + 1.0) / (denominator + 1.0)).mean()
+
+
+def run_epoch(model, loader, criterion, optimizer=None) -> float:
+    model.train(optimizer is not None)
+    total = 0.0
+    for features, target in loader:
+        logits = model(features)
+        loss = criterion(logits, target) + 0.5 * dice_loss(logits, target)
+        if optimizer is not None:
+            optimizer.zero_grad()
+            loss.backward()
+            optimizer.step()
+        total += float(loss.item()) * features.size(0)
+    return total / len(loader.dataset)
+
+
+@torch.no_grad()
+def evaluate(model, loader, threshold: float, guard: int) -> dict[str, float]:
+    model.eval()
+    detected = true_samples = false_alarms = clean_samples = 0
+    for features, target in loader:
+        probabilities = torch.sigmoid(model(features)).cpu().numpy()
+        truth = target.numpy().astype(bool)
+        for row, row_truth in zip(probabilities, truth):
+            mask = expand_mask(row >= threshold, guard)
+            detected += int(np.count_nonzero(mask & row_truth))
+            true_samples += int(np.count_nonzero(row_truth))
+            false_alarms += int(np.count_nonzero(mask & ~row_truth))
+            clean_samples += int(np.count_nonzero(~row_truth))
+    return {
+        "detection_probability": detected / max(true_samples, 1),
+        "false_alarm_rate": false_alarms / max(clean_samples, 1),
+    }
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--train-trials", type=int, default=500)
+    parser.add_argument("--validation-trials", type=int, default=100)
+    parser.add_argument("--test-trials", type=int, default=100)
+    parser.add_argument("--samples", type=int, default=2048)
+    parser.add_argument("--epochs", type=int, default=8)
+    parser.add_argument("--batch-size", type=int, default=16)
+    parser.add_argument("--seed", type=int, default=20260930)
+    parser.add_argument("--output", type=Path, default=Path("outputs/wavelet_sequence_detector.pt"))
+    args = parser.parse_args()
+    wavelets = ["haar", "db4"]
+    torch.manual_seed(args.seed)
+    train_loader = DataLoader(WaveletDataset(args.train_trials, args.samples, args.seed + 1, wavelets, 3), batch_size=args.batch_size, shuffle=True)
+    validation_loader = DataLoader(WaveletDataset(args.validation_trials, args.samples, args.seed + 2, wavelets, 3), batch_size=args.batch_size)
+    test_loader = DataLoader(WaveletDataset(args.test_trials, args.samples, args.seed + 3, wavelets, 3), batch_size=args.batch_size)
+    model = WaveletSequenceDetector(input_channels=12)
+    criterion = nn.BCEWithLogitsLoss(pos_weight=torch.tensor(8.0))
+    optimizer = torch.optim.Adam(model.parameters(), lr=1e-3)
+    best_state = None
+    best_loss = float("inf")
+    for epoch in range(1, args.epochs + 1):
+        train_loss = run_epoch(model, train_loader, criterion, optimizer)
+        validation_loss = run_epoch(model, validation_loader, criterion)
+        if validation_loss < best_loss:
+            best_loss = validation_loss
+            best_state = {key: value.detach().clone() for key, value in model.state_dict().items()}
+        print(f"epoch {epoch:02d}: train_loss={train_loss:.4f} validation_loss={validation_loss:.4f}")
+    model.load_state_dict(best_state)
+    candidates = []
+    for threshold in np.arange(0.20, 0.91, 0.02):
+        metrics = evaluate(model, validation_loader, float(threshold), guard=2)
+        if metrics["false_alarm_rate"] <= 0.02:
+            candidates.append((metrics["detection_probability"], -metrics["false_alarm_rate"], threshold))
+    threshold = float(max(candidates)[2]) if candidates else 0.5
+    print(f"selected_threshold={threshold:.2f}")
+    print("validation:", evaluate(model, validation_loader, threshold, guard=2))
+    print("test:", evaluate(model, test_loader, threshold, guard=2))
+    args.output.parent.mkdir(parents=True, exist_ok=True)
+    torch.save({"model_state": model.state_dict(), "wavelets": wavelets, "level": 3, "threshold": threshold, "guard": 2}, args.output)
+    print(f"checkpoint: {args.output.resolve()}")
+
+
+if __name__ == "__main__":
+    main()

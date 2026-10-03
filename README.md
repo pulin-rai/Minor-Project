@@ -1,65 +1,91 @@
-# Minor: Wavelet-Based DME Detector for NavIC L5
+# Wavelet DME Detector for NavIC-Like Signals
 
-This project is a reproducible simulation of selective DME interference mitigation for a simplified NavIC-like spread-spectrum IF signal.
+This project simulates short DME-like pulse-pair interference in a simplified NavIC-style spread-spectrum IF signal and detects it with stationary-wavelet analysis.
 
-## Scope of this first implementation
+The current scope is detection only. Recovery, blanking, acquisition, positioning, web dashboards, and receiver reconstruction are intentionally outside this version.
 
-- Generate a deterministic BPSK spreading-code signal at a simplified IF.
-- Add AWGN and standard-shaped DME pulse pairs.
-- Compare amplitude blanking with db2 and db4 stationary-wavelet detection.
-- Localize events, tighten the contamination window, and apply binary selective blanking.
-- Evaluate acquisition, detection probability, false-alarm rate, blanking ratio, signal-preservation ratio, C/N0 proxy, lock loss, and position-error proxy.
-- Save plots and a Markdown results report under `outputs/`.
+## Workflow
 
-This is a simulation model, not an implementation of the NavIC ICD or a hardware receiver. The signal and receiver are intentionally simplified so the core detector can be demonstrated and extended.
+```text
+Generate BPSK IF signal
+    -> add AWGN
+    -> inject DME pulse pairs
+    -> calculate wavelet features
+    -> detect contaminated samples
+    -> compare prediction with truth_mask
+```
 
-## Run
+The simulator creates a random BPSK spreading code, expands it at the sample rate, and modulates it onto a simplified IF carrier. DME is represented by two rectangular pulses separated by a configurable number of samples. The exact injected locations are retained as `truth_mask` and `truth_events` for supervised training and evaluation.
+
+## Install
 
 ```powershell
 python -m pip install -r requirements.txt
+```
+
+## Run classical detection benchmark
+
+```powershell
 python run_simulation.py
 ```
 
-## Interactive 3D workbench
+This compares the amplitude detector with stationary-wavelet `db2` and `db4` detectors. Results are written to:
 
-Start the parameterized visualization dashboard:
+- `outputs/detection_metrics.csv`
+- `outputs/detection_results.md`
 
-```powershell
-streamlit run app.py
-```
-
-The dashboard lets you change IF frequency, SNR, DME power, pulse width, pulse spacing, event count, wavelet family, decomposition level, threshold, guard interval, sample count, and random seed. Press **Run simulation** to update the same trial across the input and output views. The 3D surfaces show time-frequency magnitude before and after mitigation; the lower panels show the actual waveform, DME truth, detector score, and blanking mask used for the output.
-
-## Three.js recovery lab
-
-The full recovery workbench uses a Python API and a Three.js client:
-
-```powershell
-# Terminal 1, from the project root
-python -m uvicorn api:app --host 127.0.0.1 --port 8000
-
-# Terminal 2, from the project root
-Set-Location web
-npm install
-npm run dev -- --port 5173
-```
-
-Open `http://localhost:5173`. The client supports Haar, Daubechies, Symlet, and Coiflet choices, plus hard blanking, soft weighting, wavelet shrinkage, and NavIC-aware reconstruction. Reconstruction fits the expected spreading-code/IF model using retained samples and estimates the removed NavIC contribution inside the detected interval. The dashboard reports blanking, recovery, soft-weighting, and shrinkage MSE so the recovery claim can be checked rather than assumed.
-
-The default run uses a fixed seed and writes:
-
-- `outputs/metrics.csv`
-- `outputs/results_report.md`
-- `outputs/overview.png`
-- `outputs/detector_comparison.png`
-- `outputs/acquisition_comparison.png`
-
-For a faster smoke run:
+Use fewer trials for a quick run:
 
 ```powershell
 python run_simulation.py --trials 6
 ```
 
-## Suggested presentation claim
+## Train the wavelet detector
 
-The defensible claim is: *the wavelet detector can localize short, high-power DME-like events and reduce unnecessary blanking compared with a broad amplitude detector in this simplified simulation.* Results must be regenerated if parameters are changed.
+The primary learned detector is a temporal model whose inputs are wavelet-derived channels from Haar and `db4` transforms. It never receives the raw waveform directly. The model learns how DME energy develops across neighboring samples and predicts a contamination probability for every sample.
+
+```powershell
+python train_wavelet_sequence.py
+```
+
+The trained checkpoint is saved to `outputs/wavelet_sequence_detector.pt`. The default run uses randomized SNR, DME power, pulse width, pulse spacing, IF frequency, event count, and noise realizations. Validation selects the highest-detection threshold under a 2% false-alarm budget.
+
+For a quick training check:
+
+```powershell
+python train_wavelet_sequence.py --train-trials 20 --validation-trials 4 --test-trials 4 --samples 512 --epochs 2 --batch-size 4
+```
+
+The current cleaned checkpoint achieves approximately 94.0% held-out sample detection with 1.81% false alarms. This is a simulation result, not a guarantee for real RF recordings.
+
+## Key calculations
+
+Signal power:
+
+$$
+P_s=\operatorname{mean}(x_{clean}^2)
+$$
+
+AWGN power for a requested SNR:
+
+$$
+P_n=\frac{P_s}{10^{SNR_{dB}/10}}
+$$
+
+DME power:
+
+$$
+P_{DME}=P_s10^{DME_{dB}/10}
+$$
+
+Wavelet detail energy at sample $n$:
+
+$$
+E[n]=\max_j d_j[n]^2
+$$
+
+The feature extractor uses robust median/MAD scaling, log detail energy, smoothed multiscale energy, and pulse-pair support. Detection probability is the fraction of injected contaminated samples detected. False-alarm rate is the fraction of clean samples incorrectly marked.
+
+## Important limitation
+
+The simulator is intentionally simplified. Real performance requires recorded DME/NavIC-like data and testing on conditions excluded from training. No claim of real receiver or positioning performance should be made from this repository alone.
