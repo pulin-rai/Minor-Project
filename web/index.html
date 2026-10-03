@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>DME Wavelet Detection Lab</title>
+  </head>
+  <body>
+    <main class="shell">
+      <header class="masthead">
+        <div>
+          <p class="eyebrow">NAVIC L5 / SIGNAL FORENSICS</p>
+          <h1>DME Wavelet Detection Lab</h1>
+          <p class="lede">Explore the contaminated signal as a spatial waveform and see exactly where the detector finds the pulse pairs.</p>
+        </div>
+        <div class="status"><span class="status-dot"></span><span id="status">Connecting to simulator</span></div>
+      </header>
+
+      <section class="control-strip">
+        <label>Detector<select id="detector"><option value="learned">Learned wavelet</option><option value="db4">db4</option><option value="db2">db2</option><option value="amplitude">Amplitude</option></select></label>
+        <label>Samples<select id="samples"><option>2048</option><option selected>4096</option><option>8192</option></select></label>
+        <label>SNR <output id="snr-value">-10 dB</output><input id="snr" type="range" min="-25" max="5" value="-10" step="1" /></label>
+        <label>DME power <output id="dme-snr-value">18 dB</output><input id="dme-snr" type="range" min="6" max="30" value="18" step="1" /></label>
+        <label>Pulse width <output id="width-value">14 samples</output><input id="width" type="range" min="6" max="30" value="14" step="1" /></label>
+        <label>Pair spacing <output id="spacing-value">49 samples</output><input id="spacing" type="range" min="30" max="80" value="49" step="1" /></label>
+        <label>Events <output id="events-value">3</output><input id="events" type="range" min="1" max="6" value="3" step="1" /></label>
+        <button id="run" type="button">Run matched trial</button>
+      </section>
+
+      <section class="metric-grid" id="metrics"></section>
+
+      <section class="scene-panel">
+        <div class="panel-heading"><div><p class="eyebrow">3D DETECTION SPACE</p><h2>Signal, evidence, and contamination</h2></div><p class="legend-note">Cyan received · pale clean model · amber evidence · coral truth · mint mask</p></div>
+        <div id="scene"></div>
+      </section>
+
+      <section class="lower-grid">
+        <article class="chart-panel"><div class="panel-heading"><div><p class="eyebrow">WAVELET EVIDENCE</p><h2 id="score-label">Detector score</h2></div></div><canvas id="evidence"></canvas></article>
+        <article class="chart-panel"><div class="panel-heading"><div><p class="eyebrow">MATCHED TRIAL</p><h2>Input against clean reference</h2></div></div><canvas id="comparison"></canvas></article>
+      </section>
+
+      <footer><span>Detection only. Recovery is intentionally outside this workbench.</span><span id="mse-label"></span></footer>
+    </main>
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>

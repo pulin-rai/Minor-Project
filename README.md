@@ -73,6 +73,24 @@ python train_wavelet_sequence.py --train-trials 20 --validation-trials 4 --test-
 
 The current cleaned checkpoint achieves approximately 94.0% held-out sample detection with 1.81% false alarms. This is a simulation result, not a guarantee for real RF recordings.
 
+## Open the 3D detection page
+
+Start the detection API from the project root:
+
+```powershell
+python -m uvicorn api:app --host 127.0.0.1 --port 8000
+```
+
+In a second terminal:
+
+```powershell
+Set-Location web
+npm install
+npm run dev -- --port 5173
+```
+
+Open `http://localhost:5173`. The 3D page visualizes the received waveform, clean reference, wavelet evidence, injected DME truth, and predicted mask. It contains detection controls and comparison metrics only; recovery is intentionally not included.
+
 ## Key calculations
 
 Signal power:
