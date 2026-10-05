@@ -122,7 +122,7 @@ def detect(trial, detector_name: str, pair_spacing: int, pulse_width: int, thres
         pair_spacing,
         pulse_width,
         trial.config.sample_rate if hasattr(trial, "config") else 4.092e6,
-        trial.config.if_frequency if hasattr(trial, "config") else 250e3,
+        trial.config.dme_if_frequency if hasattr(trial, "config") else 450e3,
     )
     with torch.no_grad():
         probabilities = torch.sigmoid(model(torch.from_numpy(features.T).unsqueeze(0))).squeeze(0).numpy()
@@ -136,19 +136,20 @@ def main() -> None:
     with st.sidebar.form("controls"):
         st.header("Trial controls")
         samples = st.select_slider("Samples", options=[2048, 4096, 8192], value=4096)
-        snr_db = st.slider("AWGN SNR (dB)", -25.0, 5.0, -10.0, 1.0)
-        dme_snr_db = st.slider("DME power above signal (dB)", 6.0, 30.0, 18.0, 1.0)
-        dme_width = st.slider("Pulse width (samples)", 6, 30, 14)
-        dme_spacing = st.slider("Pulse spacing (samples)", 30, 80, 49)
-        dme_events = st.slider("DME pulse pairs", 1, 6, 3)
+        snr_db = st.slider("AWGN SNR (dB)", -15.0, -5.0, -10.0, 1.0)
+        dme_snr_db = st.slider("Received DME-to-signal power (dB)", 18.0, 30.0, 18.0, 1.0)
+        st.caption("Pulse: 3.5 μs nominal (14 samples at half amplitude). X-code pair spacing: 12 μs (49 samples).")
+        st.caption("Equivalent baseband models a 1176.0 MHz DME reply against NavIC L5 at 1176.45 MHz.")
+        dme_events = st.selectbox("Pulse pairs in this trial", [None, 1, 2, 3], format_func=lambda value: "Random ground replies" if value is None else f"{value} pair" if value == 1 else f"{value} pairs")
         seed = st.number_input("Random seed", min_value=0, max_value=99999999, value=20260930, step=1)
         detector_name = st.selectbox("Active detector", ["learned wavelet", "db4", "db2", "amplitude"])
         threshold_scale = st.slider("Classical wavelet threshold", 3.0, 12.0, 7.0, 0.5)
         guard = st.slider("Classical guard (samples)", 0, 20, 5)
         submitted = st.form_submit_button("Generate matched trial", type="primary", use_container_width=True)
-    if "trial_parameters" not in st.session_state or submitted:
-        st.session_state.trial_parameters = (samples, snr_db, dme_snr_db, dme_width, dme_spacing, dme_events, int(seed))
-    samples, snr_db, dme_snr_db, dme_width, dme_spacing, dme_events, seed = st.session_state.trial_parameters
+    if "trial_parameters" not in st.session_state or len(st.session_state.trial_parameters) != 5 or submitted:
+        st.session_state.trial_parameters = (samples, snr_db, dme_snr_db, dme_events, int(seed))
+    samples, snr_db, dme_snr_db, dme_events, seed = st.session_state.trial_parameters
+    dme_width, dme_spacing = 14, 49
     config = SimulationConfig(samples=samples, dme_width=dme_width, dme_spacing=dme_spacing, dme_events=dme_events)
     trial = generate_trial(config, np.random.default_rng(seed), snr_db, dme_snr_db)
     active_name = detector_name.replace(" ", "_")
@@ -161,7 +162,7 @@ def main() -> None:
     for column, (label, value) in zip(metric_columns, current_metrics.items()):
         format_value = f"{value:.1%}" if "probability" in label or "rate" in label or "detection" in label else f"{value:.3f}"
         column.metric(label, format_value)
-    st.info(f"Active detector: {detector_name} | SNR: {snr_db:.1f} dB | DME: {dme_snr_db:.1f} dB | Seed: {seed}")
+    st.info(f"Active detector: {detector_name} | SNR: {snr_db:.1f} dB | Received DME-to-signal: {dme_snr_db:.1f} dB | Seed: {seed}")
     overview, evidence, comparison = st.tabs(["Signal overview", "Wavelet evidence", "Detector comparison"])
     with overview:
         left, right = st.columns(2)

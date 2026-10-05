@@ -31,9 +31,9 @@ class WaveletDataset(Dataset[tuple[torch.Tensor, torch.Tensor]]):
         rng = np.random.default_rng(self.seed + index * 104729)
         config = SimulationConfig(
             samples=self.samples,
-            if_frequency=int(rng.integers(150_000, 500_001)),
-            dme_width=int(rng.integers(12, 17)),
-            dme_spacing=int(rng.integers(46, 53)),
+            if_frequency=0.0,
+            dme_width=int(rng.integers(14, 16)),
+            dme_spacing=49,
             dme_events=None,
         )
         trial = generate_trial(config, rng, float(rng.uniform(-15.0, -5.0)), float(rng.uniform(18.0, 30.0)))
@@ -44,7 +44,7 @@ class WaveletDataset(Dataset[tuple[torch.Tensor, torch.Tensor]]):
             config.dme_spacing,
             config.dme_width,
             config.sample_rate,
-            config.if_frequency,
+            config.dme_if_frequency,
         )
         return torch.from_numpy(features.T), torch.from_numpy(trial.truth_mask.astype(np.float32))
 
@@ -103,6 +103,7 @@ def main() -> None:
     args = parser.parse_args()
     wavelets = ["haar", "db4"]
     torch.manual_seed(args.seed)
+    torch.set_num_threads(min(torch.get_num_threads(), 4))
     train_loader = DataLoader(WaveletDataset(args.train_trials, args.samples, args.seed + 1, wavelets, 3), batch_size=args.batch_size, shuffle=True)
     validation_loader = DataLoader(WaveletDataset(args.validation_trials, args.samples, args.seed + 2, wavelets, 3), batch_size=args.batch_size)
     test_loader = DataLoader(WaveletDataset(args.test_trials, args.samples, args.seed + 3, wavelets, 3), batch_size=args.batch_size)

@@ -8,7 +8,7 @@ from typing import Any
 
 import numpy as np
 import torch
-from fastapi import FastAPI
+from fastapi import FastAPI, Query
 from fastapi.middleware.cors import CORSMiddleware
 
 from dme_sim.core import SimulationConfig, amplitude_detector, apply_blanking, generate_trial, wavelet_detector
@@ -56,11 +56,11 @@ def health() -> dict[str, str]:
 @app.get("/simulate")
 def simulate(
     samples: int = 4096,
-    snr_db: float = -10,
-    dme_snr_db: float = 18,
-    dme_width: int = 14,
-    dme_spacing: int = 49,
-    dme_events: int | None = None,
+    snr_db: float = Query(-10, ge=-15, le=-5),
+    dme_snr_db: float = Query(18, ge=18, le=30),
+    dme_width: int = Query(14, ge=13, le=16),
+    dme_spacing: int = Query(49, ge=49, le=49),
+    dme_events: int | None = Query(None, ge=1, le=3),
     detector: str = "learned",
     wavelet: str = "db4",
     threshold_scale: float = 7,
@@ -84,7 +84,7 @@ def simulate(
             dme_spacing,
             dme_width,
             config.sample_rate,
-            config.if_frequency,
+            config.dme_if_frequency,
         )
         with torch.no_grad():
             probabilities = torch.sigmoid(model(torch.from_numpy(features.T).unsqueeze(0))).squeeze(0).numpy()

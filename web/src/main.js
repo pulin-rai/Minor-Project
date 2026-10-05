@@ -9,8 +9,6 @@ let resizeObserver;
 const controls = [
   ["snr", "snr_db", (v) => `${v} dB`],
   ["dme-snr", "dme_snr_db", (v) => `${v} dB`],
-  ["width", "dme_width", (v) => `${v} samples`],
-  ["spacing", "dme_spacing", (v) => `${v} samples`],
 ];
 
 function syncLabels() {
@@ -20,6 +18,8 @@ function syncLabels() {
 function query() {
   const params = new URLSearchParams({ detector: $("detector").value, samples: $("samples").value, seed: "20260930" });
   controls.forEach(([id, key]) => params.set(key, $(id).value));
+  params.set("dme_width", "14");
+  params.set("dme_spacing", "49");
   if ($("events").value !== "random") params.set("dme_events", $("events").value);
   return params;
 }

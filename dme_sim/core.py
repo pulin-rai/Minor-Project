@@ -16,12 +16,19 @@ class SimulationConfig:
     chip_rate: float = 1.023e6
     code_length: int = 1023
     samples: int = 8192
-    # Equivalent digital IF after downconversion from the 1176.45 MHz RF carrier.
-    if_frequency: float = 250e3
-    dme_if_frequency: float = 250e3
+    # Real-valued equivalent baseband: NavIC L5 is centered at DC and the
+    # DME reply channel at 1176.0 MHz is offset by 450 kHz from L5 (1176.45 MHz).
+    if_frequency: float = 0.0
+    navic_l5_rf_frequency: float = 1176.45e6
+    dme_rf_frequency: float = 1176.0e6
     dme_width: int = 14
     dme_spacing: int = 49
     dme_events: int | None = None
+
+    @property
+    def dme_if_frequency(self) -> float:
+        """Absolute real-sampled IF representing the DME/L5 RF offset."""
+        return abs(self.if_frequency + self.dme_rf_frequency - self.navic_l5_rf_frequency)
 
 
 @dataclass
@@ -64,6 +71,8 @@ def generate_trial(
             min_events=1,
             max_events=12,
             carrier_frequency=config.dme_if_frequency,
+            mean_event_rate_hz=2000.0,
+            max_event_rate_hz=2850.0,
         ),
         phase=float(rng.uniform(0, 2 * np.pi)),
         rng=rng,

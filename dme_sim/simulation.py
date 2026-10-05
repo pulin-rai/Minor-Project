@@ -53,6 +53,8 @@ def run_experiment(trials: int, seed: int, output_dir: Path) -> None:
         "# Detection Results",
         "",
         f"Configuration: {trials} trials per SNR point, seed {seed}.",
+        "Signal model: 4.092 MHz samples; 1176.0 MHz DME reply relative to NavIC L5 at 1176.45 MHz.",
+        "DME/N X pulses: 3.5 μs nominal half-amplitude duration, 12 μs pair spacing, 18 dB received DME-to-clean-signal power.",
         "",
         "| Method | Pd | Pfa | Blanking | Event Pd | False events | Residual power |",
         "|---|---:|---:|---:|---:|---:|---:|",

@@ -5,6 +5,8 @@ from __future__ import annotations
 import numpy as np
 import pywt
 
+from .dme import dme_pulse_envelope
+
 
 def _robust_scale(values: np.ndarray) -> np.ndarray:
     median = np.median(values)
@@ -59,7 +61,7 @@ def make_wavelet_feature_bank(
     pair_spacing: int,
     pulse_width: int,
     sample_rate: float = 4.092e6,
-    if_frequency: float = 250e3,
+    if_frequency: float = 450e3,
 ) -> np.ndarray:
     """Concatenate DWT features with a DME pulse matched-feature pair."""
     feature_sets = [
@@ -67,10 +69,8 @@ def make_wavelet_feature_bank(
         for wavelet in wavelets
     ]
     centered = np.asarray(signal, dtype=np.float64) - np.median(signal)
-    width = max(2, int(pulse_width))
-    time = np.arange(width, dtype=np.float64)
-    envelope = np.exp(-0.5 * ((time - (width - 1) / 2) / max(width / 6, 1.0)) ** 2)
-    phase_time = 2 * np.pi * if_frequency * np.arange(width) / sample_rate
+    envelope = dme_pulse_envelope(max(2, int(pulse_width)))
+    phase_time = 2 * np.pi * if_frequency * np.arange(envelope.size) / sample_rate
     in_phase = envelope * np.cos(phase_time)
     quadrature = envelope * np.sin(phase_time)
     in_phase -= np.mean(in_phase)
