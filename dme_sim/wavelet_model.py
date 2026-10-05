@@ -32,12 +32,19 @@ def make_wavelet_features(
     padding = (-centered.size) % (2**level)
     if padding:
         centered = np.pad(centered, (0, padding), mode="reflect")
-    coefficients = pywt.swt(centered, wavelet, level=level, trim_approx=False)
-    energies = [np.log1p(detail**2) for _, detail in coefficients]
+    coefficients = pywt.wavedec(centered, wavelet, level=level, mode="symmetric")
+    details = []
+    for detail_level in range(1, level + 1):
+        detail_only = [np.zeros_like(component) for component in coefficients]
+        detail_only[-detail_level] = coefficients[-detail_level]
+        details.append(pywt.waverec(detail_only, wavelet, mode="symmetric")[:centered.size])
+    energies = [np.log1p(detail**2) for detail in details]
     maximum_energy = np.max(np.vstack(energies), axis=0)
     pair_support = np.zeros_like(maximum_energy)
-    if 0 < pair_spacing < maximum_energy.size:
-        pair_support[pair_spacing:] = np.minimum(maximum_energy[pair_spacing:], maximum_energy[:-pair_spacing])
+    for spacing in range(max(1, pair_spacing - 3), min(maximum_energy.size, pair_spacing + 4)):
+        shifted = np.zeros_like(maximum_energy)
+        shifted[spacing:] = np.minimum(maximum_energy[spacing:], maximum_energy[:-spacing])
+        pair_support = np.maximum(pair_support, shifted)
     columns = [_robust_scale(np.abs(centered))]
     columns.extend(_robust_scale(energy) for energy in energies)
     columns.append(_robust_scale(_smooth(maximum_energy, 7)))
@@ -51,12 +58,38 @@ def make_wavelet_feature_bank(
     level: int,
     pair_spacing: int,
     pulse_width: int,
+    sample_rate: float = 4.092e6,
+    if_frequency: float = 250e3,
 ) -> np.ndarray:
-    """Concatenate complementary wavelet-family features."""
-    return np.column_stack([
+    """Concatenate DWT features with a DME pulse matched-feature pair."""
+    feature_sets = [
         make_wavelet_features(signal, wavelet, level, pair_spacing, pulse_width)
         for wavelet in wavelets
-    ])
+    ]
+    centered = np.asarray(signal, dtype=np.float64) - np.median(signal)
+    width = max(2, int(pulse_width))
+    time = np.arange(width, dtype=np.float64)
+    envelope = np.exp(-0.5 * ((time - (width - 1) / 2) / max(width / 6, 1.0)) ** 2)
+    phase_time = 2 * np.pi * if_frequency * np.arange(width) / sample_rate
+    in_phase = envelope * np.cos(phase_time)
+    quadrature = envelope * np.sin(phase_time)
+    in_phase -= np.mean(in_phase)
+    quadrature -= np.mean(quadrature)
+    in_phase /= np.linalg.norm(in_phase) + 1e-12
+    quadrature /= np.linalg.norm(quadrature) + 1e-12
+    correlation_i = np.convolve(centered, in_phase[::-1], mode="same")
+    correlation_q = np.convolve(centered, quadrature[::-1], mode="same")
+    matched = np.hypot(correlation_i, correlation_q)
+    pair_support = np.zeros_like(matched)
+    for spacing in range(max(1, pair_spacing - 3), pair_spacing + 4):
+        shifted = np.zeros_like(matched)
+        shifted[spacing:] = np.minimum(matched[spacing:], matched[:-spacing])
+        pair_support = np.maximum(pair_support, shifted)
+    feature_sets.append(np.column_stack([
+        _robust_scale(matched),
+        _robust_scale(pair_support),
+    ]).astype(np.float32))
+    return np.column_stack(feature_sets)
 
 
 def expand_mask(mask: np.ndarray, guard: int) -> np.ndarray:

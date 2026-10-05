@@ -7,19 +7,24 @@ from pathlib import Path
 
 import numpy as np
 
-from .core import SimulationConfig, amplitude_detector, generate_trial, wavelet_detector
+from .core import SimulationConfig, amplitude_detector, apply_blanking, generate_trial, wavelet_detector
 from .wavelet_model import event_metrics
 
 
 def evaluate_detector(mask: np.ndarray, trial) -> dict[str, float]:
     truth = trial.truth_mask
     events = event_metrics(mask, truth, trial.truth_events)
+    blanked = apply_blanking(trial.received, mask)
+    residual_interference_power = float(np.mean((blanked[truth] - trial.clean[truth]) ** 2))
+    original_interference_power = float(np.mean((trial.received[truth] - trial.clean[truth]) ** 2))
     return {
         "detection_probability": float(np.mean(mask[truth])),
         "false_alarm_rate": float(np.mean(mask[~truth])),
         "blanking_ratio": float(np.mean(mask)),
         "event_detection_rate": events["event_detection_rate"],
         "false_event_count": events["false_event_count"],
+        "blanked_sample_count": float(np.count_nonzero(mask)),
+        "residual_interference_power_ratio": residual_interference_power / max(original_interference_power, 1e-12),
     }
 
 
@@ -49,15 +54,16 @@ def run_experiment(trials: int, seed: int, output_dir: Path) -> None:
         "",
         f"Configuration: {trials} trials per SNR point, seed {seed}.",
         "",
-        "| Method | Pd | Pfa | Blanking | Event Pd | False events |",
-        "|---|---:|---:|---:|---:|---:|",
+        "| Method | Pd | Pfa | Blanking | Event Pd | False events | Residual power |",
+        "|---|---:|---:|---:|---:|---:|---:|",
     ]
     for method in sorted({str(row["method"]) for row in records}):
         subset = [row for row in records if row["method"] == method]
         mean = lambda key: float(np.mean([float(row[key]) for row in subset]))
         report_lines.append(
             f"| {method} | {mean('detection_probability'):.3f} | {mean('false_alarm_rate'):.4f} | "
-            f"{mean('blanking_ratio'):.3f} | {mean('event_detection_rate'):.3f} | {mean('false_event_count'):.2f} |"
+            f"{mean('blanking_ratio'):.3f} | {mean('event_detection_rate'):.3f} | "
+            f"{mean('false_event_count'):.2f} | {mean('residual_interference_power_ratio'):.3f} |"
         )
     (output_dir / "detection_results.md").write_text("\n".join(report_lines) + "\n", encoding="utf-8")
     print(f"Detection results written to {path.resolve()}")

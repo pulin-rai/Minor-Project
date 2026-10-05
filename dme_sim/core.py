@@ -7,6 +7,8 @@ from dataclasses import dataclass
 import numpy as np
 import pywt
 
+from .dme import DMEConfig, generate_dme_interference
+
 
 @dataclass(frozen=True)
 class SimulationConfig:
@@ -14,10 +16,12 @@ class SimulationConfig:
     chip_rate: float = 1.023e6
     code_length: int = 1023
     samples: int = 8192
+    # Equivalent digital IF after downconversion from the 1176.45 MHz RF carrier.
     if_frequency: float = 250e3
+    dme_if_frequency: float = 250e3
     dme_width: int = 14
     dme_spacing: int = 49
-    dme_events: int = 3
+    dme_events: int | None = None
 
 
 @dataclass
@@ -48,19 +52,23 @@ def generate_trial(
     noise_power = signal_power / (10 ** (snr_db / 10))
     received = clean + rng.normal(0.0, np.sqrt(noise_power), config.samples)
 
-    truth_mask = np.zeros(config.samples, dtype=bool)
-    truth_events: list[tuple[int, int]] = []
-    dme_power = signal_power * 10 ** (dme_snr_db / 10)
-    pulse_amplitude = np.sqrt(dme_power * 2.0)
-    spacing = max(config.samples // (config.dme_events + 1), config.dme_spacing * 4)
-    for event_index in range(config.dme_events):
-        start = spacing * (event_index + 1) - config.dme_spacing // 2
-        second = start + config.dme_spacing
-        for pulse_start in (start, second):
-            pulse_end = min(pulse_start + config.dme_width, config.samples)
-            received[pulse_start:pulse_end] += pulse_amplitude
-            truth_mask[pulse_start:pulse_end] = True
-        truth_events.append((start, min(second + config.dme_width, config.samples)))
+    dme_waveform, truth_mask, truth_events = generate_dme_interference(
+        samples=config.samples,
+        sample_rate=config.sample_rate,
+        signal_power=signal_power,
+        dme_snr_db=dme_snr_db,
+        config=DMEConfig(
+            pulse_width=config.dme_width,
+            pair_spacing=config.dme_spacing,
+            events=config.dme_events,
+            min_events=1,
+            max_events=12,
+            carrier_frequency=config.dme_if_frequency,
+        ),
+        phase=float(rng.uniform(0, 2 * np.pi)),
+        rng=rng,
+    )
+    received += dme_waveform
     return Trial(clean, received, truth_mask, truth_events, code)
 
 
@@ -94,8 +102,15 @@ def wavelet_detector(
     guard: int = 5,
 ) -> tuple[np.ndarray, np.ndarray]:
     centered = signal - np.median(signal)
-    coefficients = pywt.swt(centered, wavelet, level=level, trim_approx=False)
-    detail_energy = np.max(np.vstack([detail**2 for _, detail in coefficients]), axis=0)
+    padding = (-centered.size) % (2**level)
+    padded = np.pad(centered, (0, padding), mode="reflect") if padding else centered
+    coefficients = pywt.wavedec(padded, wavelet, level=level, mode="symmetric")
+    detail_components = []
+    for detail_level in range(1, level + 1):
+        detail_only = [np.zeros_like(component) for component in coefficients]
+        detail_only[-detail_level] = coefficients[-detail_level]
+        detail_components.append(pywt.waverec(detail_only, wavelet, mode="symmetric")[:padded.size])
+    detail_energy = np.max(np.vstack([detail**2 for detail in detail_components]), axis=0)[:signal.size]
     threshold = _robust_threshold(detail_energy, threshold_scale)
     candidate = detail_energy > threshold
     mask = np.zeros(signal.size, dtype=bool)
@@ -104,3 +119,12 @@ def wavelet_detector(
         right = min(signal.size, end + guard)
         mask[left:right] = True
     return mask, detail_energy
+
+
+def apply_blanking(signal: np.ndarray, mask: np.ndarray) -> np.ndarray:
+    """Replace detected interference samples with zero before receiver processing."""
+    if signal.shape != mask.shape:
+        raise ValueError("signal and blanking mask must have the same shape")
+    blanked = np.asarray(signal).copy()
+    blanked[mask.astype(bool)] = 0
+    return blanked

@@ -3,60 +3,53 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>DME Wavelet Detection Lab</title>
+    <meta name="theme-color" content="#f5f6f2" />
+    <title>Signal Lab · DME interference study</title>
   </head>
   <body>
-    <main class="shell">
-      <header class="masthead">
-        <div>
-          <p class="eyebrow">NAVIC L5 / SIGNAL FORENSICS</p>
-          <h1>DME Wavelet Detection Lab</h1>
-          <p class="lede">Explore the contaminated signal as a spatial waveform and see exactly where the detector finds the pulse pairs.</p>
-        </div>
-        <div class="status"><span class="status-dot"></span><span id="status">Connecting to simulator</span></div>
+    <main class="app-shell">
+      <header class="topbar">
+        <a class="brand" href="#top" aria-label="Signal Lab home"><span class="brand-mark">S</span><span>Signal Lab <small>RESEARCH WORKBENCH</small></span></a>
+        <div class="topbar-right"><span class="project-tag">NAVIC L5 · SIMULATION</span><span id="status" class="connection"><i></i>Connecting to simulator</span></div>
       </header>
 
-      <section class="control-strip">
-        <label>Detector<select id="detector"><option value="learned">Learned wavelet</option><option value="db4">db4</option><option value="db2">db2</option><option value="amplitude">Amplitude</option></select></label>
-        <label>Samples<select id="samples"><option>2048</option><option selected>4096</option><option>8192</option></select></label>
-        <label>SNR <output id="snr-value">-10 dB</output><input id="snr" type="range" min="-25" max="5" value="-10" step="1" /></label>
-        <label>DME power <output id="dme-snr-value">18 dB</output><input id="dme-snr" type="range" min="6" max="30" value="18" step="1" /></label>
-        <label>Pulse width <output id="width-value">14 samples</output><input id="width" type="range" min="6" max="30" value="14" step="1" /></label>
-        <label>Pair spacing <output id="spacing-value">49 samples</output><input id="spacing" type="range" min="30" max="80" value="49" step="1" /></label>
-        <label>Events <output id="events-value">3</output><input id="events" type="range" min="1" max="6" value="3" step="1" /></label>
-        <button id="run" type="button">Run matched trial</button>
+      <section class="intro" id="top">
+        <div><p class="eyebrow">DME INTERFERENCE · DETECTION STUDY</p><h1>See what the detector sees.</h1><p class="intro-copy">A guided look at simulated pulse interference in a NavIC-like signal—from the noisy input to the samples flagged for blanking.</p></div>
+        <div class="scope-note"><span class="note-icon">i</span><span><b>What this shows</b><br>Detection and blanking only. No satellite tracking or position fix is simulated.</span></div>
       </section>
 
-      <section class="metric-grid" id="metrics"></section>
-      <p class="trial-summary" id="trial-summary">Generate a trial to see how the detector performed.</p>
+      <section class="workspace">
+        <aside class="setup card">
+          <div class="section-kicker"><span>01</span> SET UP A TRIAL</div>
+          <h2>Choose conditions</h2><p class="muted">Each run uses the same simulated input for every view below.</p>
+          <label class="field-label" for="detector">Detection method</label><select id="detector"><option value="learned">Learned wavelet</option><option value="db4">Wavelet · db4</option><option value="db2">Wavelet · db2</option><option value="amplitude">Amplitude threshold</option></select>
+          <label class="field-label" for="samples">Signal length</label><select id="samples"><option>2048</option><option selected>4096</option><option>8192</option></select>
+          <div class="slider-field"><label for="snr">Background noise <output id="snr-value">−10 dB</output></label><input id="snr" type="range" min="-15" max="-5" value="-10" step="1"><div class="range-hint"><span>More noise</span><span>Less noise</span></div></div>
+          <div class="slider-field"><label for="dme-snr">Interference above signal <output id="dme-snr-value">18 dB</output></label><input id="dme-snr" type="range" min="18" max="30" value="18" step="1"><div class="range-hint"><span>Lower</span><span>Higher</span></div></div>
+          <details class="advanced"><summary>Pulse shape &amp; traffic</summary><div class="advanced-fields"><label for="width">Pulse width <output id="width-value">14 samples</output></label><input id="width" type="range" min="6" max="30" value="14" step="1"><label for="spacing">Pair spacing <output id="spacing-value">49 samples</output></label><input id="spacing" type="range" min="30" max="80" value="49" step="1"><label for="events">Pulse-pair count</label><select id="events"><option value="random" selected>Random traffic</option><option value="1">1 pair</option><option value="2">2 pairs</option><option value="3">3 pairs</option><option value="4">4 pairs</option><option value="5">5 pairs</option><option value="6">6 pairs</option><option value="8">8 pairs</option><option value="10">10 pairs</option><option value="12">12 pairs</option></select></div></details>
+          <button id="run" class="run-button" type="button"><span>↻</span> Run simulation</button>
+          <p class="setup-foot">Synthetic data · repeatable seed · not real RF recordings</p>
+        </aside>
 
-      <section class="scene-panel">
-        <div class="panel-heading"><div><p class="eyebrow">3D DETECTION SPACE</p><h2>Signal, evidence, and contamination</h2></div><p class="legend-note">Cyan received · pale clean model · amber evidence · coral truth · mint mask</p></div>
-        <p class="scene-caption"><b>Horizontal axis</b> is time. <b>Vertical axis</b> is normalized amplitude or evidence. <b>Depth</b> separates the signal layers so they can be compared without hiding one another. Rotate the scene to inspect overlaps.</p>
-        <div id="scene"></div>
-      </section>
+        <div class="results">
+          <section class="card results-card">
+            <div class="result-head"><div><div class="section-kicker"><span>02</span> DETECTION RESULT</div><h2>How well did it find the interference?</h2></div><span id="trial-badge" class="trial-badge">Waiting for first run</span></div>
+            <p id="trial-summary" class="summary">Run a simulation to see how the selected detector performed.</p>
+            <div id="metrics" class="metric-grid"></div>
+            <div class="metric-key"><span><i class="key-good"></i>Higher is better</span><span><i class="key-watch"></i>Lower is better</span><span class="metric-explain">Rates are measured against known injected interference.</span></div>
+          </section>
 
-      <section class="guide-grid">
-        <article class="guide-panel"><p class="eyebrow">HOW TO READ THE 3D SCENE</p><h2>Five layers, one timeline</h2><div class="legend-list"><div><i class="swatch cyan"></i><span><b>Received</b> Noisy signal entering the detector.</span></div><div><i class="swatch pale"></i><span><b>Clean model</b> The simulated signal before noise and DME.</span></div><div><i class="swatch amber"></i><span><b>Wavelet evidence</b> Higher peaks mean stronger transient evidence.</span></div><div><i class="swatch coral"></i><span><b>DME truth</b> Where interference was actually injected.</span></div><div><i class="swatch mint"></i><span><b>Detector mask</b> What the selected detector marked as DME.</span></div></div></article>
-        <article class="guide-panel"><p class="eyebrow">HOW TO READ THE METRICS</p><h2>Good detection is a balance</h2><div class="definition-list"><div><b>Detection probability</b><span>True contaminated samples found. Higher is better.</span></div><div><b>False alarm rate</b><span>Clean samples marked by mistake. Lower is better.</span></div><div><b>Event detection</b><span>Complete injected pulse pairs found.</span></div><div><b>Marked samples</b><span>Total samples selected for investigation.</span></div></div></article>
-      </section>
+          <section class="card signal-card">
+            <div class="result-head signal-head"><div><div class="section-kicker"><span>03</span> SIGNAL INSPECTOR</div><h2>Follow the signal, then the decision</h2><p class="muted">Time runs left to right. Drag to zoom; hover for sample values.</p></div><div class="view-switch" role="tablist" aria-label="Signal view"><button class="view-button active" data-view="signal" role="tab" aria-selected="true">Signal</button><button class="view-button" data-view="decision" role="tab" aria-selected="false">Detector evidence</button><button class="view-button" data-view="blanking" role="tab" aria-selected="false">After blanking</button></div></div>
+            <div class="chart-wrap"><canvas id="main-chart" aria-label="Interactive signal chart"></canvas><div id="chart-empty" class="chart-empty">Waiting for simulated signal…</div></div>
+            <div id="chart-legend" class="chart-legend"></div>
+            <div id="chart-caption" class="chart-caption">The received signal includes background noise and injected DME pulse pairs. Switch to detector evidence to compare its decision with the known injected regions.</div>
+          </section>
 
-      <section class="protocol-section">
-        <div class="section-heading"><p class="eyebrow">MODEL CARD</p><h2>How the learned detector was trained and tested</h2><p>The page uses a fixed checkpoint. These are the conditions behind the headline performance, so the result has context instead of looking like an unexplained percentage.</p></div>
-        <div class="protocol-grid">
-          <article class="protocol-card"><p class="protocol-label">TRAINING SET</p><strong>500 trials</strong><span>2,048 samples each · 8 epochs · batch size 16</span><span>SNR −20 to −5 dB · DME power 12 to 24 dB</span><span>Pulse width 8–24 · spacing 30–70 samples · 1–5 events</span></article>
-          <article class="protocol-card"><p class="protocol-label">VALIDATION SET</p><strong>100 trials</strong><span>Separate random seeds and noise realizations</span><span>Used only to select the operating threshold</span><span>Target constraint: false alarm rate at or below 2%</span></article>
-          <article class="protocol-card"><p class="protocol-label">HELD-OUT TEST SET</p><strong>100 trials</strong><span>Never used to update model weights or threshold</span><span>Reported result: 94.0% detection · 1.81% false alarms</span><span>Wavelet inputs: Haar + db4, stationary level 3</span></article>
+          <section class="card explainer-card"><div class="section-kicker"><span>04</span> WHAT HAPPENS NEXT</div><div class="steps"><div><b>1</b><span><strong>Simulate</strong><small>Create a clean signal, add noise, inject pulse pairs.</small></span></div><i>→</i><div><b>2</b><span><strong>Detect</strong><small>Wavelet features identify likely interference samples.</small></span></div><i>→</i><div><b>3</b><span><strong>Blank</strong><small>Flagged samples are set to zero for downstream use.</small></span></div></div><div class="scope-foot"><b>Model scope</b> This is a simplified simulation. Results do not establish performance on recorded signals; acquisition, tracking, and navigation are outside this project.</div></section>
         </div>
-        <div class="flow-strip"><span><b>1</b> Simulate</span><i>→</i><span><b>2</b> Transform with wavelets</span><i>→</i><span><b>3</b> Predict contaminated samples</span><i>→</i><span><b>4</b> Compare with injected truth</span></div>
       </section>
-
-      <section class="lower-grid">
-        <article class="chart-panel"><div class="panel-heading"><div><p class="eyebrow">WAVELET EVIDENCE</p><h2 id="score-label">Detector score</h2></div></div><canvas id="evidence"></canvas></article>
-        <article class="chart-panel"><div class="panel-heading"><div><p class="eyebrow">MATCHED TRIAL</p><h2>Input against clean reference</h2></div></div><canvas id="comparison"></canvas></article>
-      </section>
-
-      <footer><span>Detection only. Recovery is intentionally outside this workbench.</span><span id="mse-label"></span></footer>
+      <footer><span>Signal Lab · DME wavelet detector</span><span id="mse-label">Detection stage only</span></footer>
     </main>
     <script type="module" src="/src/main.js"></script>
   </body>

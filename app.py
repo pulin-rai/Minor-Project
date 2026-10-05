@@ -10,7 +10,7 @@ import streamlit as st
 import torch
 from plotly.subplots import make_subplots
 
-from dme_sim.core import SimulationConfig, amplitude_detector, generate_trial, wavelet_detector
+from dme_sim.core import SimulationConfig, amplitude_detector, apply_blanking, generate_trial, wavelet_detector
 from dme_sim.wavelet_model import event_metrics, expand_mask, make_wavelet_feature_bank, make_wavelet_features
 from dme_sim.wavelet_sequence import WaveletSequenceDetector
 
@@ -28,7 +28,7 @@ def load_model():
     if not CHECKPOINT.exists():
         return None
     checkpoint = torch.load(CHECKPOINT, map_location="cpu", weights_only=False)
-    model = WaveletSequenceDetector(input_channels=len(MODEL_WAVELETS) * 6)
+    model = WaveletSequenceDetector(input_channels=checkpoint.get("input_channels", len(MODEL_WAVELETS) * 6 + 2))
     model.load_state_dict(checkpoint["model_state"])
     model.eval()
     return model, checkpoint
@@ -50,6 +50,7 @@ def waveform_figure(trial, mask: np.ndarray, detector_name: str) -> go.Figure:
     time = np.arange(trial.received.size) / sample_rate * 1000
     figure = go.Figure()
     figure.add_trace(go.Scattergl(x=time, y=trial.received, name="Received", line={"color": "#4ca6c8", "width": 1}))
+    figure.add_trace(go.Scattergl(x=time, y=apply_blanking(trial.received, mask), name="Blanked IF", line={"color": "#3fd4a5", "width": 1}))
     figure.add_trace(go.Scattergl(x=time, y=trial.clean, name="Clean reference", line={"color": "#dce7df", "width": 1}))
     figure.add_trace(go.Scattergl(x=time, y=mask.astype(float) * np.max(np.abs(trial.received)), name=f"{detector_name} mask", line={"color": "#e46d78", "width": 2}, opacity=0.35))
     for start, end in trial.truth_events:
@@ -92,12 +93,16 @@ def feature_figure(trial) -> go.Figure:
 
 def metrics(mask: np.ndarray, trial) -> dict[str, float]:
     event = event_metrics(mask, trial.truth_mask, trial.truth_events)
+    blanked = apply_blanking(trial.received, mask)
+    original_power = np.mean((trial.received[trial.truth_mask] - trial.clean[trial.truth_mask]) ** 2)
+    residual_power = np.mean((blanked[trial.truth_mask] - trial.clean[trial.truth_mask]) ** 2)
     return {
         "Detection probability": float(np.mean(mask[trial.truth_mask])),
         "False alarm rate": float(np.mean(mask[~trial.truth_mask])),
         "Marked samples": float(np.mean(mask)),
         "Event detection": event["event_detection_rate"],
         "False events": event["false_event_count"],
+        "Residual interference power": float(residual_power / max(original_power, 1e-12)),
     }
 
 
@@ -110,7 +115,15 @@ def detect(trial, detector_name: str, pair_spacing: int, pulse_width: int, thres
     if loaded is None:
         raise FileNotFoundError(f"Missing trained checkpoint: {CHECKPOINT}")
     model, checkpoint = loaded
-    features = make_wavelet_feature_bank(trial.received, checkpoint["wavelets"], checkpoint["level"], pair_spacing, pulse_width)
+    features = make_wavelet_feature_bank(
+        trial.received,
+        checkpoint["wavelets"],
+        checkpoint["level"],
+        pair_spacing,
+        pulse_width,
+        trial.config.sample_rate if hasattr(trial, "config") else 4.092e6,
+        trial.config.if_frequency if hasattr(trial, "config") else 250e3,
+    )
     with torch.no_grad():
         probabilities = torch.sigmoid(model(torch.from_numpy(features.T).unsqueeze(0))).squeeze(0).numpy()
     mask = expand_mask(probabilities >= checkpoint["threshold"], checkpoint.get("guard", 2))
@@ -119,7 +132,7 @@ def detect(trial, detector_name: str, pair_spacing: int, pulse_width: int, thres
 
 def main() -> None:
     st.title("DME Wavelet Detection Workbench")
-    st.caption("One matched simulation trial, four detectors, and linked evidence views. This page detects interference only; it does not recover or modify the signal.")
+    st.caption("One matched simulation trial, four detectors, and linked evidence views. The detector produces a blanking command and a zeroed IF preview; receiver recovery is outside this stage.")
     with st.sidebar.form("controls"):
         st.header("Trial controls")
         samples = st.select_slider("Samples", options=[2048, 4096, 8192], value=4096)

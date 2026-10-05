@@ -15,7 +15,7 @@ def test_wavelet_feature_bank_concatenates_families():
     signal = np.random.default_rng(6).normal(size=128)
     features = make_wavelet_feature_bank(signal, ["haar", "db4"], level=2, pair_spacing=20, pulse_width=8)
 
-    assert features.shape == (128, 10)
+    assert features.shape == (128, 12)
     assert np.isfinite(features).all()
 
 
