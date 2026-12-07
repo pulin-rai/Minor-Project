@@ -9,7 +9,6 @@
 | `if_frequency` | 0 Hz | NavIC L5 reference centered at real-valued baseband |
 | `navic_l5_rf_frequency` | 1176.45 MHz | NavIC L5 RF reference for the equivalent-baseband offset |
 | `dme_rf_frequency` | 1176.0 MHz | Modeled DME reply-channel RF frequency |
-| `sample_rate` | 4.092 MHz | Digital sample rate used by the simulator |
 | `snr_db` | varied | Desired-signal-to-noise ratio |
 | `dme_snr_db` | varied | DME power relative to desired signal |
 | `dme_width` | 14 samples | Nominal pulse duration measured between half-amplitude points (3.42 μs) |
@@ -28,5 +27,11 @@ Metrics are:
 - `false_event_count`: predicted event runs with no overlap with injected events
 - `blanked_sample_count`: number of samples selected by the blanking command
 - `residual_interference_power_ratio`: contaminated-sample interference power after blanking divided by the original contaminated-sample interference power
+- `post_corr_snr_db`: post-correlation NavIC PRN peak power divided by out-of-phase correlation noise variance (in dB)
+- `snr_recovery_db`: improvement in `post_corr_snr_db` relative to the unmitigated received signal
+- `effective_cn0_dbhz`: post-correlation effective carrier-to-noise density ratio $C/N_0$ in dB-Hz
+- `acquisition_success`: whether the acquired PRN code phase is within $\pm 0.5$ chip of the true offset
+- `peak_to_next_ratio`: PRN correlation peak amplitude divided by maximum out-of-phase sidelobe amplitude
+- `prompt_amplitude_ratio`: prompt correlation amplitude at the true code phase relative to the ideal clean signal correlation peak
 
 The compact learned-detector operating point selects the lowest probability threshold that remains at or below a 1.5% validation false-alarm budget. This spends available false-alarm headroom on better detection sensitivity. DME power is expressed in dB relative to clean-signal power, not in dBm.

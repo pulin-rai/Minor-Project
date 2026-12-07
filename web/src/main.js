@@ -25,12 +25,18 @@ function query() {
 }
 
 const pct = (n, digits = 1) => `${(n * 100).toFixed(digits)}%`;
+const signedDb = (n) => `${n >= 0 ? "+" : ""}${n.toFixed(2)} dB`;
+
 function renderMetrics(m) {
   const data = [
     ["Samples detected", pct(m.detection_probability), "Of all contaminated samples", "good"],
     ["Clean samples flagged", pct(m.false_alarm_rate, 2), "False alarm rate", "watch"],
     ["Pulse pairs found", pct(m.event_detection_rate), "Complete injected events", "good"],
     ["Interference remaining", pct(m.residual_interference_power_ratio), "After zeroing flagged samples", "watch"],
+    ["Post-corr SNR", `${m.post_corr_snr_db.toFixed(2)} dB`, "After PRN despreading", "good"],
+    ["SNR recovered", signedDb(m.snr_recovery_db), "Gain vs. unmitigated DME", "good"],
+    ["Effective C/N₀", `${m.effective_cn0_dbhz.toFixed(1)} dB-Hz`, "Recovered carrier-to-noise", "good"],
+    ["Code lock", m.acquisition_success ? `Locked (${m.code_phase_error_chips.toFixed(2)} ch)` : "Unlocked", "Prompt phase error", m.acquisition_success ? "good" : "watch"],
   ];
   $("metrics").innerHTML = data.map(([label, value, hint, type]) => `<article class="metric"><span class="metric-label">${label}<i class="metric-info" title="${hint}">i</i></span><strong class="${type}">${value}</strong><small>${hint}</small></article>`).join("");
 }
@@ -39,7 +45,7 @@ function renderSummary(m, detector) {
   const names = { learned: "Learned wavelet", db2: "db2 wavelet", db4: "db4 wavelet", amplitude: "Amplitude threshold" };
   const label = names[detector] || detector;
   $("trial-badge").textContent = `${label} · same trial across views`;
-  $("trial-summary").innerHTML = `<b>${label}</b> detected <b>${pct(m.detection_probability)}</b> of contaminated samples and found <b>${pct(m.event_detection_rate)}</b> of complete pulse pairs. It incorrectly flagged <b>${pct(m.false_alarm_rate, 2)}</b> of clean samples.`;
+  $("trial-summary").innerHTML = `<b>${label}</b> detected <b>${pct(m.detection_probability)}</b> of DME samples (<b>${pct(m.false_alarm_rate, 2)}</b> false alarms) and recovered NavIC PRN correlation to <b>${m.post_corr_snr_db.toFixed(2)} dB</b> (<b>${signedDb(m.snr_recovery_db)}</b> vs. unmitigated, <b>C/N₀ = ${m.effective_cn0_dbhz.toFixed(1)} dB-Hz</b>).`;
 }
 
 const series = {
@@ -49,6 +55,54 @@ const series = {
   decision: [["Detector evidence", "#bd7e2e", "score"], ["Injected interference", "#cf6c5c", "truth"], ["Detector mask", "#298f72", "mask"]],
   blanking: [["Received signal", "#aeb9b2", "input"], ["After blanking", "#298f72", "blanked"], ["Injected interference", "#cf6c5c", "truth"]],
 };
+
+function drawRecoveryChart(ctx, width, height, pad, plotW, plotH) {
+  const rec = result.recovery;
+  const lags = rec.lags_chips;
+  const recSeries = [
+    ["Unmitigated DME", "#cf6c5c", rec.unmitigated_corr, 1.5],
+    ["Recovered after blanking", "#298f72", rec.blanked_corr, 2.2],
+    ["Oracle truth blanking", "#9aa59c", rec.oracle_corr, 1.3],
+  ];
+  const maxVal = Math.max(
+    1.05,
+    ...rec.unmitigated_corr,
+    ...rec.blanked_corr,
+    ...rec.oracle_corr,
+  );
+  const min = 0;
+  const max = maxVal * 1.08;
+  const px = (i) => pad.l + (i / Math.max(lags.length - 1, 1)) * plotW;
+  const py = (v) => pad.t + (1 - (v - min) / (max - min)) * plotH;
+
+  ctx.strokeStyle = "#e8e9e3"; ctx.lineWidth = 1; ctx.fillStyle = "#79817b";
+  ctx.font = "11px Inter, system-ui, sans-serif";
+  for (let tick = 0; tick <= 4; tick++) {
+    const y = pad.t + tick * plotH / 4;
+    ctx.beginPath(); ctx.moveTo(pad.l, y); ctx.lineTo(width - pad.r, y); ctx.stroke();
+    const value = max - (tick / 4) * (max - min);
+    ctx.fillText(value.toFixed(2), 5, y + 4);
+  }
+  ctx.fillStyle = "#79817b";
+  ctx.textAlign = "left"; ctx.fillText(`${lags[0].toFixed(0)} chips`, pad.l, height - 12);
+  ctx.textAlign = "center"; ctx.fillText("0 (true code phase)", pad.l + plotW / 2, height - 12);
+  ctx.textAlign = "right"; ctx.fillText(`+${lags.at(-1).toFixed(0)} chips`, width - pad.r, height - 12);
+  ctx.textAlign = "left";
+
+  recSeries.forEach(([name, color, values, lineWidth]) => {
+    ctx.strokeStyle = color;
+    ctx.lineWidth = lineWidth;
+    ctx.beginPath();
+    values.forEach((v, i) => {
+      if (i === 0) ctx.moveTo(px(i), py(v)); else ctx.lineTo(px(i), py(v));
+    });
+    ctx.stroke();
+  });
+
+  $("chart-legend").innerHTML = recSeries.map(([name, color]) => `<span><i style="--swatch:${color}"></i>${name}</span>`).join("");
+  $("chart-empty").hidden = true;
+  $("chart-caption").textContent = `PRN correlation around true code phase: blanking suppresses DME sidelobes and restores the NavIC correlation peak (${signedDb(result.metrics.snr_recovery_db)} post-correlation SNR gain, peak-to-sidelobe ${result.metrics.peak_to_next_ratio.toFixed(2)} vs. ${rec.unmitigated.peak_to_next_ratio.toFixed(2)} unmitigated).`;
+}
 
 function drawChart() {
   if (!result) return;
@@ -66,6 +120,12 @@ function drawChart() {
   const pad = { l: 54, r: 18, t: 20, b: 40 };
   const plotW = width - pad.l - pad.r;
   const plotH = height - pad.t - pad.b;
+
+  if (activeView === "recovery") {
+    drawRecoveryChart(ctx, width, height, pad, plotW, plotH);
+    return;
+  }
+
   const samples = result.samples;
   const specs = series[activeView];
   const maxAmp = Math.max(...samples.input.map(Math.abs), ...samples.clean.map(Math.abs), 0.0001);
@@ -75,7 +135,6 @@ function drawChart() {
   const px = (i) => pad.l + (i / Math.max(samples.index.length - 1, 1)) * plotW;
   const py = (v) => pad.t + (1 - (v - min) / (max - min)) * plotH;
 
-  // Known injected intervals make it easy to orient the signal view.
   if (activeView !== "decision") {
     ctx.fillStyle = "rgba(207,108,92,.11)";
     samples.truth.forEach((v, i) => { if (v) ctx.fillRect(px(i), pad.t, Math.max(1, plotW / samples.index.length + 0.5), plotH); });
@@ -106,7 +165,7 @@ function drawChart() {
   const captions = {
     signal: "Coral bands show where interference was injected. The received signal contains both background noise and DME pulses; the clean reference shows the underlying simulated signal.",
     decision: "Compare the detector evidence with the injected regions. The mask is the actual blanking decision: overlap with truth is detected interference; mask outside truth is a false alarm.",
-    blanking: "The detector mask is applied by setting flagged samples to zero. Coral bands mark the injected regions so you can see what the operation removed—and what signal it also discarded.",
+    blanking: "The detector mask is applied by setting flagged samples to zero. Switch to NavIC recovery to see the PRN correlation peak extracted from this blanked IF stream.",
   };
   $("chart-caption").textContent = captions[activeView];
 }

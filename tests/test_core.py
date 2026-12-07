@@ -31,8 +31,8 @@ def test_dme_generator_creates_pulse_pairs_and_truth():
         rng=np.random.default_rng(7),
     )
 
-    assert waveform.shape == (512,)
-    assert mask.shape == (512,)
+    assert waveform.shape == (4096,)
+    assert mask.shape == (4096,)
     assert len(events) == 2
     assert np.count_nonzero(mask) > 56
     assert np.any(waveform[mask] != 0)

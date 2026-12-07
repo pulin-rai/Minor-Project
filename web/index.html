@@ -4,7 +4,7 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="theme-color" content="#f5f6f2" />
-    <title>Signal Lab · DME interference study</title>
+    <title>Signal Lab · DME detection &amp; NavIC recovery</title>
   </head>
   <body>
     <main class="app-shell">
@@ -14,8 +14,8 @@
       </header>
 
       <section class="intro" id="top">
-        <div><p class="eyebrow">DME INTERFERENCE · DETECTION STUDY</p><h1>See what the detector sees.</h1><p class="intro-copy">A guided look at simulated pulse interference in a NavIC-like signal—from the noisy input to the samples flagged for blanking.</p></div>
-        <div class="scope-note"><span class="note-icon">i</span><span><b>What this shows</b><br>Detection and blanking only. No satellite tracking or position fix is simulated.</span></div>
+        <div><p class="eyebrow">DME INTERFERENCE · DETECTION &amp; RECOVERY STUDY</p><h1>See what the detector sees—and what NavIC recovers.</h1><p class="intro-copy">A guided look at simulated DME pulse interference in a NavIC-like signal: from wavelet detection and blanking to PRN-code acquisition and post-correlation SNR recovery.</p></div>
+        <div class="scope-note"><span class="note-icon">i</span><span><b>What this shows</b><br>DME detection, sample blanking, and PRN-code despreading (acquisition &amp; C/N₀ recovery). Positioning fix is outside this stage.</span></div>
       </section>
 
       <section class="workspace">
@@ -33,23 +33,23 @@
 
         <div class="results">
           <section class="card results-card">
-            <div class="result-head"><div><div class="section-kicker"><span>02</span> DETECTION RESULT</div><h2>How well did it find the interference?</h2></div><span id="trial-badge" class="trial-badge">Waiting for first run</span></div>
+            <div class="result-head"><div><div class="section-kicker"><span>02</span> DETECTION &amp; RECOVERY RESULT</div><h2>How well did it detect DME and recover NavIC?</h2></div><span id="trial-badge" class="trial-badge">Waiting for first run</span></div>
             <p id="trial-summary" class="summary">Run a simulation to see how the selected detector performed.</p>
             <div id="metrics" class="metric-grid"></div>
-            <div class="metric-key"><span><i class="key-good"></i>Higher is better</span><span><i class="key-watch"></i>Lower is better</span><span class="metric-explain">Rates are measured against known injected interference.</span></div>
+            <div class="metric-key"><span><i class="key-good"></i>Higher is better</span><span><i class="key-watch"></i>Lower is better</span><span class="metric-explain">Detection rates use injected truth; recovery uses PRN code correlation.</span></div>
           </section>
 
           <section class="card signal-card">
-            <div class="result-head signal-head"><div><div class="section-kicker"><span>03</span> SIGNAL INSPECTOR</div><h2>Follow the signal, then the decision</h2><p class="muted">Time runs left to right. Drag to zoom; hover for sample values.</p></div><div class="view-switch" role="tablist" aria-label="Signal view"><button class="view-button active" data-view="signal" role="tab" aria-selected="true">Signal</button><button class="view-button" data-view="decision" role="tab" aria-selected="false">Detector evidence</button><button class="view-button" data-view="blanking" role="tab" aria-selected="false">After blanking</button></div></div>
+            <div class="result-head signal-head"><div><div class="section-kicker"><span>03</span> SIGNAL INSPECTOR</div><h2>Follow the signal, then the recovery</h2><p class="muted">Time runs left to right across the IF views; switch to NavIC recovery for the PRN correlation peak.</p></div><div class="view-switch" role="tablist" aria-label="Signal view"><button class="view-button active" data-view="signal" role="tab" aria-selected="true">Signal</button><button class="view-button" data-view="decision" role="tab" aria-selected="false">Detector evidence</button><button class="view-button" data-view="blanking" role="tab" aria-selected="false">After blanking</button><button class="view-button" data-view="recovery" role="tab" aria-selected="false">NavIC recovery</button></div></div>
             <div class="chart-wrap"><canvas id="main-chart" aria-label="Interactive signal chart"></canvas><div id="chart-empty" class="chart-empty">Waiting for simulated signal…</div></div>
             <div id="chart-legend" class="chart-legend"></div>
-            <div id="chart-caption" class="chart-caption">The received signal includes background noise and injected DME pulse pairs. Switch to detector evidence to compare its decision with the known injected regions.</div>
+            <div id="chart-caption" class="chart-caption">The received signal includes background noise and injected DME pulse pairs. Switch to detector evidence or NavIC recovery to inspect detection and PRN despreading.</div>
           </section>
 
-          <section class="card explainer-card"><div class="section-kicker"><span>04</span> WHAT HAPPENS NEXT</div><div class="steps"><div><b>1</b><span><strong>Simulate</strong><small>Create a clean signal, add noise, inject pulse pairs.</small></span></div><i>→</i><div><b>2</b><span><strong>Detect</strong><small>Wavelet features identify likely interference samples.</small></span></div><i>→</i><div><b>3</b><span><strong>Blank</strong><small>Flagged samples are set to zero for downstream use.</small></span></div></div><div class="scope-foot"><b>Model scope</b> This is a simplified simulation. Results do not establish performance on recorded signals; acquisition, tracking, and navigation are outside this project.</div></section>
+          <section class="card explainer-card"><div class="section-kicker"><span>04</span> END-TO-END PIPELINE</div><div class="steps"><div><b>1</b><span><strong>Simulate</strong><small>Create a clean PRN signal, add noise, inject pulse pairs.</small></span></div><i>→</i><div><b>2</b><span><strong>Detect</strong><small>Wavelet features identify likely interference samples.</small></span></div><i>→</i><div><b>3</b><span><strong>Blank</strong><small>Flagged samples are zeroed to suppress DME pulses.</small></span></div><i>→</i><div><b>4</b><span><strong>Recover</strong><small>PRN correlation lifts the NavIC peak above noise.</small></span></div></div><div class="scope-foot"><b>Model scope</b> Simplified simulation ending at PRN-code acquisition and C/N₀ recovery. Multi-satellite navigation messages and position fixes remain future work.</div></section>
         </div>
       </section>
-      <footer><span>Signal Lab · DME wavelet detector</span><span id="mse-label">Detection stage only</span></footer>
+      <footer><span>Signal Lab · DME wavelet detector &amp; NavIC recovery</span><span id="mse-label">PRN despreading enabled</span></footer>
     </main>
     <script type="module" src="/src/main.js"></script>
   </body>

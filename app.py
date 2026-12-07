@@ -1,4 +1,4 @@
-"""Interactive detection-only wavelet workbench."""
+"""Interactive DME detection and NavIC PRN recovery workbench."""
 
 from __future__ import annotations
 
@@ -11,6 +11,7 @@ import torch
 from plotly.subplots import make_subplots
 
 from dme_sim.core import SimulationConfig, amplitude_detector, apply_blanking, generate_trial, wavelet_detector
+from dme_sim.receiver import acquire_navic_signal, despread_prompt, recover_navic_signal
 from dme_sim.wavelet_model import event_metrics, expand_mask, make_wavelet_feature_bank, make_wavelet_features
 from dme_sim.wavelet_sequence import WaveletSequenceDetector
 
@@ -20,7 +21,7 @@ CHECKPOINT = ROOT / "outputs" / "wavelet_sequence_detector.pt"
 MODEL_WAVELETS = ["haar", "db4"]
 MODEL_LEVEL = 3
 
-st.set_page_config(page_title="DME Wavelet Detection Workbench", page_icon="~", layout="wide")
+st.set_page_config(page_title="DME Wavelet Detection & NavIC Recovery Workbench", page_icon="~", layout="wide")
 
 
 @st.cache_resource
@@ -91,18 +92,46 @@ def feature_figure(trial) -> go.Figure:
     return figure
 
 
-def metrics(mask: np.ndarray, trial) -> dict[str, float]:
+def recovery_figure(unmitigated_acq, blanked_acq, oracle_acq) -> go.Figure:
+    figure = go.Figure()
+    lags = blanked_acq.correlation_lags_chips
+    figure.add_trace(go.Scatter(x=lags, y=unmitigated_acq.correlation_profile, name="Unmitigated DME", line={"color": "#e46d78", "width": 2}))
+    figure.add_trace(go.Scatter(x=lags, y=blanked_acq.correlation_profile, name="Recovered after blanking", line={"color": "#3fd4a5", "width": 2.5}))
+    figure.add_trace(go.Scatter(x=lags, y=oracle_acq.correlation_profile, name="Oracle truth blanking", line={"color": "#dce7df", "width": 1.5, "dash": "dot"}))
+    figure.update_layout(
+        height=430,
+        template="plotly_dark",
+        margin={"l": 10, "r": 10, "t": 35, "b": 10},
+        title="NavIC PRN code correlation recovery around true code phase",
+        xaxis_title="Code phase offset (chips)",
+        yaxis_title="Normalized correlation magnitude",
+        legend={"orientation": "h"},
+    )
+    return figure
+
+
+def metrics(mask: np.ndarray, trial, config: SimulationConfig) -> dict[str, float]:
     event = event_metrics(mask, trial.truth_mask, trial.truth_events)
-    blanked = apply_blanking(trial.received, mask)
+    blanked, recovered_acq, unmitigated_acq = recover_navic_signal(
+        trial.received,
+        mask,
+        trial.clean,
+        trial.code,
+        config.sample_rate,
+        config.chip_rate,
+        config.if_frequency,
+    )
     original_power = np.mean((trial.received[trial.truth_mask] - trial.clean[trial.truth_mask]) ** 2)
     residual_power = np.mean((blanked[trial.truth_mask] - trial.clean[trial.truth_mask]) ** 2)
     return {
         "Detection probability": float(np.mean(mask[trial.truth_mask])),
         "False alarm rate": float(np.mean(mask[~trial.truth_mask])),
-        "Marked samples": float(np.mean(mask)),
         "Event detection": event["event_detection_rate"],
-        "False events": event["false_event_count"],
         "Residual interference power": float(residual_power / max(original_power, 1e-12)),
+        "Post-corr SNR (dB)": recovered_acq.post_corr_snr_db,
+        "SNR recovery (dB)": recovered_acq.post_corr_snr_db - unmitigated_acq.post_corr_snr_db,
+        "Effective C/N0 (dB-Hz)": recovered_acq.effective_cn0_dbhz,
+        "Prompt amplitude": recovered_acq.prompt_amplitude_ratio,
     }
 
 
@@ -126,13 +155,13 @@ def detect(trial, detector_name: str, pair_spacing: int, pulse_width: int, thres
     )
     with torch.no_grad():
         probabilities = torch.sigmoid(model(torch.from_numpy(features.T).unsqueeze(0))).squeeze(0).numpy()
-    mask = expand_mask(probabilities >= checkpoint["threshold"], checkpoint.get("guard", 2))
+    mask = expand_mask(probabilities >= checkpoint["threshold"], checkpoint.get("guard", 1))
     return mask, probabilities
 
 
 def main() -> None:
-    st.title("DME Wavelet Detection Workbench")
-    st.caption("One matched simulation trial, four detectors, and linked evidence views. The detector produces a blanking command and a zeroed IF preview; receiver recovery is outside this stage.")
+    st.title("DME Wavelet Detection & NavIC Recovery Workbench")
+    st.caption("One matched simulation trial, four detectors, blanking, and PRN-code NavIC acquisition recovery.")
     with st.sidebar.form("controls"):
         st.header("Trial controls")
         samples = st.select_slider("Samples", options=[2048, 4096, 8192], value=4096)
@@ -157,19 +186,54 @@ def main() -> None:
         st.error("The trained wavelet checkpoint is missing. Run train_wavelet_sequence.py first.")
         return
     mask, score = detect(trial, active_name, dme_spacing, dme_width, threshold_scale, guard)
-    current_metrics = metrics(mask, trial)
-    metric_columns = st.columns(5)
-    for column, (label, value) in zip(metric_columns, current_metrics.items()):
-        format_value = f"{value:.1%}" if "probability" in label or "rate" in label or "detection" in label else f"{value:.3f}"
-        column.metric(label, format_value)
-    st.info(f"Active detector: {detector_name} | SNR: {snr_db:.1f} dB | Received DME-to-signal: {dme_snr_db:.1f} dB | Seed: {seed}")
-    overview, evidence, comparison = st.tabs(["Signal overview", "Wavelet evidence", "Detector comparison"])
+    current_metrics = metrics(mask, trial, config)
+    metric_items = list(current_metrics.items())
+    for row_start in range(0, len(metric_items), 4):
+        cols = st.columns(4)
+        for column, (label, value) in zip(cols, metric_items[row_start : row_start + 4]):
+            if "probability" in label or "rate" in label or "detection" in label or "amplitude" in label or "power" in label:
+                format_value = f"{value:.1%}"
+            elif "recovery" in label:
+                format_value = f"{value:+.2f} dB"
+            elif "dB" in label:
+                format_value = f"{value:.2f}"
+            else:
+                format_value = f"{value:.3f}"
+            column.metric(label, format_value)
+
+    blanked, recovered_acq, unmitigated_acq = recover_navic_signal(
+        trial.received, mask, trial.clean, trial.code, config.sample_rate, config.chip_rate, config.if_frequency
+    )
+    oracle_acq = acquire_navic_signal(
+        apply_blanking(trial.received, trial.truth_mask),
+        trial.clean,
+        trial.code,
+        config.sample_rate,
+        config.chip_rate,
+        config.if_frequency,
+    )
+    prompt_symbols = despread_prompt(
+        blanked, trial.code, config.sample_rate, config.chip_rate, config.if_frequency, offset=recovered_acq.detected_offset_samples
+    )
+
+    st.info(
+        f"Active detector: {detector_name} | SNR: {snr_db:.1f} dB | DME-to-signal: {dme_snr_db:.1f} dB | "
+        f"Code lock: {'Yes' if recovered_acq.acquisition_success else 'No'} "
+        f"(error {recovered_acq.code_phase_error_chips:+.2f} chips) | Seed: {seed}"
+    )
+    overview, recovery_tab, evidence, comparison = st.tabs(["Signal overview", "NavIC recovery", "Wavelet evidence", "Detector comparison"])
     with overview:
         left, right = st.columns(2)
         with left:
             st.plotly_chart(spectrogram_figure(trial), use_container_width=True)
         with right:
             st.plotly_chart(waveform_figure(trial, mask, detector_name), use_container_width=True)
+    with recovery_tab:
+        st.plotly_chart(recovery_figure(unmitigated_acq, recovered_acq, oracle_acq), use_container_width=True)
+        st.caption(
+            f"Despread prompt correlator output(s) after blanking: {[round(float(v), 3) for v in prompt_symbols]} "
+            f"(ideal clean = 1.000; peak-to-sidelobe ratio improved from {unmitigated_acq.peak_to_next_ratio:.2f} to {recovered_acq.peak_to_next_ratio:.2f})."
+        )
     with evidence:
         st.plotly_chart(evidence_figure(trial, score, mask, f"{detector_name} evidence"), use_container_width=True)
         st.plotly_chart(feature_figure(trial), use_container_width=True)
@@ -177,20 +241,28 @@ def main() -> None:
         rows = []
         for name in ("amplitude", "db2", "db4"):
             comparison_mask, _ = detect(trial, name, dme_spacing, dme_width, threshold_scale, guard)
-            result = metrics(comparison_mask, trial)
+            result = metrics(comparison_mask, trial, config)
             result["Detector"] = name
             rows.append(result)
         if load_model() is not None:
             learned_mask, _ = detect(trial, "learned_wavelet", dme_spacing, dme_width, threshold_scale, guard)
-            result = metrics(learned_mask, trial)
+            result = metrics(learned_mask, trial, config)
             result["Detector"] = "learned wavelet"
             rows.append(result)
         st.dataframe(rows, use_container_width=True, hide_index=True)
-        figure = go.Figure()
-        for row in rows:
-            figure.add_trace(go.Bar(name=row["Detector"], x=["Detection", "False alarm", "Event detection"], y=[row["Detection probability"], row["False alarm rate"], row["Event detection"]]))
-        figure.update_layout(barmode="group", height=400, template="plotly_dark", title="Detector comparison on this exact trial", yaxis={"range": [0, 1], "title": "Rate"})
-        st.plotly_chart(figure, use_container_width=True)
+        col_a, col_b = st.columns(2)
+        with col_a:
+            figure = go.Figure()
+            for row in rows:
+                figure.add_trace(go.Bar(name=row["Detector"], x=["Detection", "False alarm", "Event detection"], y=[row["Detection probability"], row["False alarm rate"], row["Event detection"]]))
+            figure.update_layout(barmode="group", height=380, template="plotly_dark", title="Detection rates on this trial", yaxis={"range": [0, 1], "title": "Rate"})
+            st.plotly_chart(figure, use_container_width=True)
+        with col_b:
+            snr_fig = go.Figure()
+            for row in rows:
+                snr_fig.add_trace(go.Bar(name=row["Detector"], x=["Post-corr SNR (dB)", "Effective C/N0 (dB-Hz)"], y=[row["Post-corr SNR (dB)"], row["Effective C/N0 (dB-Hz)"]]))
+            snr_fig.update_layout(barmode="group", height=380, template="plotly_dark", title="NavIC post-correlation recovery", yaxis={"title": "dB / dB-Hz"})
+            st.plotly_chart(snr_fig, use_container_width=True)
 
 
 if __name__ == "__main__":
