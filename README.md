@@ -1,6 +1,6 @@
 # Wavelet DME Detector for NavIC-Like Signals
 
-This project simulates short DME-like pulse-pair interference in a simplified, downconverted NavIC L5-style spread-spectrum IF signal, detects it with classical or learned discrete wavelet transform (DWT) detectors, blanks contaminated samples, and recovers the NavIC PRN signal via matched-code acquisition and post-correlation SNR / $C/N_0$ estimation.
+This project simulates short DME-like pulse-pair interference in a simplified, downconverted NavIC L5-style spread-spectrum IF signal, detects it with classical or learned discrete wavelet transform (DWT) detectors, removes DME spikes, acquires the satellite via 2D PRN × Doppler search, and reconstructs the missing NavIC chips **in-place** inside the blanked gaps.
 
 Navigation message decoding, multi-satellite geometry, and positioning fixes remain outside this version.
 
@@ -13,9 +13,9 @@ Generate BPSK IF signal
     -> calculate DWT features
     -> detect contaminated samples
     -> generate blanking command
-    -> zero detected IF samples for downstream processing
-    -> correlate against local PRN replica (NavIC acquisition & C/N0 recovery)
-    -> compare prediction with truth_mask and unmitigated correlation
+    -> correlate against Gold PRN codes (2D PRN × Doppler acquisition & C/N0)
+    -> reconstruct NavIC waveform in-place inside blanked gaps
+    -> compare prediction with truth_mask, clean waveform, and unmitigated correlation
 ```
 
 The simulator creates a random BPSK spreading code at 4.092 MHz and represents NavIC L5 at baseband. Its DME source represents the 1176.0 MHz reply frequency relative to the 1176.45 MHz L5 center (a 450 kHz offset). X-channel pairs use 49 samples between half-amplitude leading edges, or 11.98 microseconds; allowed timing variation is filtered to the 12 ± 0.25 microsecond tolerance. Pulses use a smooth, flat-topped envelope with a 14-sample nominal half-amplitude duration (3.42 microseconds), and generated width variation stays within 3.0–4.0 microseconds. Random ground replies average 2,000 pulse pairs per second and stay within the 700–2,850 pairs-per-second range. The exact injected locations are retained as `truth_mask` and `truth_events` for supervised training and evaluation.

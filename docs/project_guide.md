@@ -1,6 +1,6 @@
 # Wavelet DME Interference Mitigation & NavIC PRN Signal Recovery — Complete Project Guide
 
-> **One-line summary:** This project simulates **NavIC L5-like spread-spectrum signals** buried under noise and high-power **DME/N aviation pulse-pair interference**, detects the contaminated samples using a **Haar + `db4` Discrete Wavelet Transform (DWT) 1D CNN**, zeroes (blanks) only the interference samples, and recovers the **NavIC satellite PRN ID, code delay, Doppler offset, $C/N_0$, and navigation data bit** via **2D PRN × Doppler correlation**.
+> **One-line summary:** This project simulates **NavIC L5-like spread-spectrum signals** buried under noise and high-power **DME/N aviation pulse-pair interference**, detects the contaminated samples using a **Haar + `db4` Discrete Wavelet Transform (DWT) 1D CNN**, acquires the **NavIC satellite PRN ID, code delay, Doppler offset, $C/N_0$, and navigation data bit** via **2D PRN × Doppler correlation**, and **reconstructs the missing NavIC chips in-place inside the blanked DME gaps** instead of leaving zeros.
 
 ---
 
@@ -9,7 +9,7 @@
 2. [End-to-End Pipeline & Architecture](#2-end-to-end-pipeline--architecture)
 3. [Signal & DME Interference Modeling](#3-signal--dme-interference-modeling)
 4. [Wavelet Feature Bank & Learned CNN Detector](#4-wavelet-feature-bank--learned-cnn-detector)
-5. [Pulse Blanking & Why Hard Zeroing Works](#5-pulse-blanking--why-hard-zeroing-works)
+5. [Temporary Blanking & In-Place NavIC Gap Reconstruction](#5-temporary-blanking--in-place-navic-gap-reconstruction)
 6. [How PRN Works & What the 4 PRNs Are](#6-how-prn-works--what-the-4-prns-are)
 7. [What Every Graph & UI View Shows (With Visuals)](#7-what-every-graph--ui-view-shows-with-visuals)
 8. [Metrics, Benchmarks & 200-Signal Evaluation](#8-metrics-benchmarks--200-signal-evaluation)
@@ -36,8 +36,8 @@ Because NavIC signals arrive from ~36,000 km away in space, they reach the recei
 flowchart LR
     A["1. Simulate Trial\nGold PRN (1-4) + Delay + Doppler + Bit\n+ AWGN (-15..-5 dB) + DME (18..30 dB)"] --> B["2. Extract Features\nHaar + db4 DWT (level 3)\n+ I/Q Matched Filter (14 ch)"]
     B --> C["3. Detect Interference\n5-Layer Dilated 1D CNN\n(or Amplitude / db2 / db4)"]
-    C --> D["4. Blank DME Samples\napply_blanking(): set mask=True to 0\n(clean samples untouched)"]
-    D --> E["5. Recover NavIC\n2D PRN x Doppler FFT Correlation\n-> PRN ID, Delay, Doppler, C/N0, Bit"]
+    C --> D["4. Acquire NavIC\n2D PRN x Doppler FFT Correlation\n-> PRN ID, Delay, Doppler, C/N0, Bit"]
+    D --> E["5. Reconstruct In-Place\nreconstruct_navic_in_place()\n-> Fill DME gaps with NavIC chips"]
 ```
 
 ### Repository Module Map
@@ -48,7 +48,7 @@ flowchart LR
 | [`dme_sim/dme.py`](../dme_sim/dme.py) | `DMEConfig`, `dme_pulse_envelope()` (raised-cosine flat-top), `generate_dme_interference()` |
 | [`dme_sim/wavelet_model.py`](../dme_sim/wavelet_model.py) | `make_wavelet_features()`, `make_wavelet_feature_bank()` (14 channels), `expand_mask()`, `event_metrics()` |
 | [`dme_sim/wavelet_sequence.py`](../dme_sim/wavelet_sequence.py) | `WaveletSequenceDetector` (fully convolutional 5-layer 1D dilated CNN, `69,793` parameters) |
-| [`dme_sim/receiver.py`](../dme_sim/receiver.py) | `correlate_prn()`, `blind_acquire_navic()`, `acquire_navic_signal()`, `despread_prompt()`, `recover_navic_signal()` |
+| [`dme_sim/receiver.py`](../dme_sim/receiver.py) | `correlate_prn()`, `blind_acquire_navic()`, `reconstruct_navic_in_place()`, `gap_waveform_similarity()`, `despread_prompt()` |
 | [`dme_sim/simulation.py`](../dme_sim/simulation.py) | Monte Carlo `evaluate_detector()` and `run_experiment()` producing CSV/Markdown reports |
 | [`train_wavelet_sequence.py`](../train_wavelet_sequence.py) | Synthetic training pipeline, BCE + Dice loss, validation threshold calibration |
 | [`run_simulation.py`](../run_simulation.py) | CLI entry point for running the 4-method benchmark |
@@ -112,14 +112,16 @@ The neural network **never sees raw waveform samples directly**. Instead, `make_
 
 ---
 
-## 5. Pulse Blanking & Why Hard Zeroing Works
+## 5. Temporary Blanking & In-Place NavIC Gap Reconstruction
 
-`apply_blanking(signal, mask)` replaces every flagged sample (`mask[n] == True`) with `0.0`.
+Instead of leaving zeros (`0.0`) inside the DME-contaminated slots, `reconstruct_navic_in_place()` restores the actual NavIC BPSK waveform inside `mask == True`:
 
-- Even though zeroing discards ~`2%–4%` of the NavIC samples that happened to sit under the DME burst, removing the `18–30 dB` spike prevents it from overwhelming the correlator.
-- The theoretical correlation SNR loss from blanking a fraction $D$ of samples is:
-  $$\text{Blanking Loss}_{\text{dB}} \approx -10\log_{10}(1 - D)$$
-  At a `3%` blanking ratio ($D = 0.03$), hard blanking loses only **`0.13 dB`** of NavIC signal power—practically indistinguishable from an ideal interference-free receiver!
+1. **Temporary Blanking:** Sets `blanked[mask] = 0` so `+18 to +30 dB` DME spikes do not blind PRN acquisition.
+2. **Parameter & Amplitude Estimation:** Runs `blind_acquire_navic()` on the unblanked ~97% of samples to recover `(PRN_id, code_offset, doppler_hz, data_bit)` and unbiased NavIC amplitude $\hat{A}$ (scaling the prompt sum by $N_{\text{usable}} / N_{\text{unblanked}}$).
+3. **In-Place Gap Synthesis:** Reconstructs the missing NavIC chips **only inside `mask == True`**, leaving `received[~mask]` intact:
+   $$\hat{x}[n] = \hat{A} \cdot \hat{b} \cdot c_{\widehat{\text{PRN}}}[(n - \hat{\tau}) \bmod 4092] \cdot \cos\!\left(2\pi (f_{\text{IF}} + \hat{f}_d)\frac{n}{f_s}\right) \quad \text{for } n \in \text{mask}$$
+
+This eliminates the $-10\log_{10}(1 - D)$ blanking energy hole and achieves **`87.1%`–`98.8%` waveform cosine similarity** (`gap_waveform_similarity`) against the true clean NavIC signal inside the DME gaps without ever touching `clean`.
 
 ---
 
@@ -186,10 +188,11 @@ All plots below were generated from an actual simulator run (`samples=4096`, `SN
 - **Dashed black line:** The calibrated **`0.10` threshold**. Any sample exceeding `0.10` (plus `±1` guard sample) triggers the **green blanking mask**.
 - **Coral shaded regions:** True injected DME pulse locations. Overlap between green and coral is **True Detection**; green outside coral is a **False Alarm**.
 
-### View 3: After Blanking (`3. After Blanking`)
-![Before and After Blanking](images/03_blanking.png)
-- **Gray line (`Before blanking`):** The original noisy waveform with giant `±25` DME spikes.
-- **Green line (`After blanking`):** Exact output passed to the PRN correlator—the twin DME pulses are cleanly flattened to `0`, while all clean NavIC + noise samples before, between, and after the pulses remain untouched.
+### View 3: In-Place Recovery (`3. In-Place Recovery`)
+![Before and In-Place Reconstructed NavIC](images/03_blanking.png)
+- **Light Gray line (`Before (with DME)`):** The original noisy waveform with giant `±25` DME spikes.
+- **Dark Gray line (`Clean NavIC reference`):** The underlying `±1` NavIC Gold-code signal.
+- **Green line (`In-place recovered NavIC`):** Replaces the DME spikes inside `mask` with the **reconstructed NavIC BPSK chips** (instead of leaving flat zeros!), closely tracking the clean reference inside the coral DME region.
 
 ### View 4: NavIC Recovery (`4. NavIC Recovery`)
 ![NavIC PRN Correlation, Satellite Search, and Doppler Lock](images/04_navic_recovery.png)
@@ -215,12 +218,12 @@ All plots below were generated from an actual simulator run (`samples=4096`, `SN
 
 ### A. 24-Trial Monte Carlo Benchmark (`run_simulation.py`, `18 dB` DME)
 
-| Method | $P_d$ | $P_{fa}$ | Blanking | Event $P_d$ | False Events | Residual DME | Post-Corr SNR | Recovery Gain | $C/N_0$ (dB-Hz) | Acq Rate |
-|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| `amplitude` | 0.617 | 0.0019 | 0.016 | 0.716 | 1.31 | 0.203 | 26.71 dB | +0.77 dB | 50.69 | 1.000 |
-| `db2` | 0.897 | 0.1357 | 0.153 | 1.000 | 88.76 | 0.044 | 26.04 dB | +0.10 dB | 50.02 | 1.000 |
-| `db4` | 0.864 | 0.0611 | 0.080 | 0.955 | 39.65 | 0.063 | 26.46 dB | +0.52 dB | 50.44 | 1.000 |
-| **`learned`** | **0.977** | **0.0036** | **0.026** | **1.000** | **0.69** | **0.019** | **26.73 dB** | **+0.79 dB** | **50.71** | **1.000** |
+| Method | $P_d$ | $P_{fa}$ | Blanking | Event $P_d$ | False Events | Residual DME | Gap Match | Post-Corr SNR | Recovery Gain | $C/N_0$ (dB-Hz) | Acq Rate |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| `amplitude` | 0.617 | 0.0019 | 0.016 | 0.716 | 1.31 | 0.194 | 0.474 | 26.71 dB | +0.77 dB | 50.69 | 1.000 |
+| `db2` | 0.897 | 0.1357 | 0.153 | 1.000 | 88.76 | 0.032 | 0.695 | 26.04 dB | +0.10 dB | 50.02 | 1.000 |
+| `db4` | 0.864 | 0.0611 | 0.080 | 0.955 | 39.65 | 0.052 | 0.663 | 26.46 dB | +0.52 dB | 50.44 | 1.000 |
+| **`learned`** | **0.977** | **0.0036** | **0.026** | **1.000** | **0.69** | **0.007** | **0.871** | **26.73 dB** | **+0.79 dB** | **50.71** | **1.000** |
 
 ### B. 200-Signal Realistic Stress Evaluation (Mixed Lengths, Random Delay, With & Without DME)
 

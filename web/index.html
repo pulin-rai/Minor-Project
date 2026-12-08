@@ -62,7 +62,7 @@
                 <div class="view-switch" role="tablist" aria-label="Signal view">
                   <button class="view-button active" data-view="signal" role="tab" aria-selected="true">1. Raw Input</button>
                   <button class="view-button" data-view="decision" role="tab" aria-selected="false">2. Wavelet Decision</button>
-                  <button class="view-button" data-view="blanking" role="tab" aria-selected="false">3. After Blanking</button>
+                  <button class="view-button" data-view="blanking" role="tab" aria-selected="false">3. In-Place Recovery</button>
                   <button class="view-button" data-view="recovery" role="tab" aria-selected="false">4. NavIC Recovery</button>
                 </div>
               </div>
@@ -86,7 +86,7 @@
             <div id="chart-caption" class="chart-caption">The received signal contains NavIC BPSK, background noise, and DME pulse pairs.</div>
           </section>
 
-          <section class="card explainer-card"><div class="section-kicker"><span>04</span> HOW IT WORKS END-TO-END</div><div class="steps"><div><b>1</b><span><strong>Raw Input</strong><small>NavIC PRN signal buried under background noise &amp; DME bursts.</small></span></div><i>→</i><div><b>2</b><span><strong>Wavelet Detect</strong><small>Haar + db4 CNN spots twin DME pulses above threshold.</small></span></div><i>→</i><div><b>3</b><span><strong>Blank Spikes</strong><small>Only flagged DME samples are zeroed; clean samples stay.</small></span></div><i>→</i><div><b>4</b><span><strong>PRN Acquisition</strong><small>PRN × Doppler correlation lifts the NavIC peak above noise.</small></span></div></div><div class="scope-foot"><b>Scope note</b> Single-channel equivalent-baseband simulation ending at PRN lock, C/N₀, and data bit recovery. Multi-satellite navigation fixes remain future work.</div></section>
+          <section class="card explainer-card"><div class="section-kicker"><span>04</span> HOW IT WORKS END-TO-END</div><div class="steps"><div><b>1</b><span><strong>Raw Input</strong><small>NavIC PRN signal buried under background noise &amp; DME bursts.</small></span></div><i>→</i><div><b>2</b><span><strong>Wavelet Detect</strong><small>Haar + db4 CNN spots twin DME pulses above threshold.</small></span></div><i>→</i><div><b>3</b><span><strong>PRN Acquisition</strong><small>2D PRN × Doppler search finds satellite, delay, and bit.</small></span></div><i>→</i><div><b>4</b><span><strong>In-Place Fill</strong><small>Reconstructed NavIC chips replace blanked gaps instead of zeros.</small></span></div></div><div class="scope-foot"><b>Scope note</b> Single-channel equivalent-baseband simulation ending at PRN lock, C/N₀, data bit, and in-place NavIC gap reconstruction. Multi-satellite navigation fixes remain future work.</div></section>
         </div>
       </section>
       <footer><span>Signal Lab · DME wavelet detector &amp; NavIC recovery</span><span id="mse-label">2D PRN×Doppler acquisition</span></footer>

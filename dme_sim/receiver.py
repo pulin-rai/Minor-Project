@@ -46,6 +46,16 @@ class BlindAcquisitionResult:
     doppler_scan_scores: np.ndarray
 
 
+@dataclass(frozen=True)
+class ReconstructionResult:
+    """In-place NavIC waveform reconstruction replacing blanked DME samples."""
+
+    reconstructed: np.ndarray
+    estimated_navic: np.ndarray
+    estimated_amplitude: float
+    acquisition: BlindAcquisitionResult
+
+
 def make_prn_replica(code: np.ndarray, sample_rate: float, chip_rate: float) -> tuple[np.ndarray, int]:
     """Expand a chip-rate PRN code to the digitized IF sample rate."""
     if sample_rate <= 0 or chip_rate <= 0:
@@ -246,8 +256,9 @@ def blind_acquire_navic(
         prn_doppler_curves[prn_id] = doppler_scores
 
     coarse_peak_idx = int(np.argmax(np.abs(best_corr)))
-    fine_step = 50.0
-    fine_grid = np.arange(best_doppler - 200.0, best_doppler + 201.0, fine_step)
+    fine_step = 25.0
+    fine_min = max(0.0, best_doppler - 200.0) if if_frequency == 0.0 else best_doppler - 200.0
+    fine_grid = np.arange(fine_min, best_doppler + 201.0, fine_step)
     shifted_best = np.roll(replicas[best_prn], coarse_peak_idx)
     signal_arr = np.asarray(signal, dtype=np.float64)
     if signal_arr.size >= period:
@@ -376,3 +387,66 @@ def recover_navic_signal(
         received, clean, code, sample_rate, chip_rate, if_frequency, true_offset=true_offset, doppler_hz=doppler_hz
     )
     return blanked, recovered_acq, unmitigated_acq
+
+
+def reconstruct_navic_in_place(
+    received: np.ndarray,
+    mask: np.ndarray,
+    prn_codes: dict[int, np.ndarray],
+    sample_rate: float,
+    chip_rate: float,
+    if_frequency: float = 0.0,
+    acquisition: BlindAcquisitionResult | None = None,
+) -> ReconstructionResult:
+    """Replace blanked DME samples with the blindly recovered NavIC waveform."""
+    received_arr = np.asarray(received, dtype=np.float64)
+    mask_bool = np.asarray(mask, dtype=bool)
+    blanked = apply_blanking(received_arr, mask_bool)
+
+    acq = acquisition or blind_acquire_navic(
+        blanked,
+        prn_codes,
+        sample_rate,
+        chip_rate,
+        if_frequency,
+    )
+
+    replica, _ = make_prn_replica(prn_codes[acq.detected_prn_id], sample_rate, chip_rate)
+    period = replica.size
+    n_samples = received_arr.size
+    usable = (n_samples // period) * period if n_samples >= period else n_samples
+    unblanked_count = int(np.count_nonzero(~mask_bool[:usable]))
+    estimated_amplitude = float(abs(acq.prompt_value) * (usable / max(unblanked_count, 1)))
+
+    shifted = np.roll(replica, acq.detected_offset_samples % period)
+    spreading = np.resize(shifted, n_samples).astype(np.float64)
+    time = np.arange(n_samples, dtype=np.float64) / sample_rate
+    carrier_hz = if_frequency + acq.detected_doppler_hz
+    estimated_navic = (
+        estimated_amplitude
+        * float(acq.detected_data_bit)
+        * spreading
+        * np.cos(2.0 * np.pi * carrier_hz * time)
+    )
+
+    reconstructed = received_arr.copy()
+    reconstructed[mask_bool] = estimated_navic[mask_bool]
+    return ReconstructionResult(
+        reconstructed=reconstructed,
+        estimated_navic=estimated_navic,
+        estimated_amplitude=estimated_amplitude,
+        acquisition=acq,
+    )
+
+
+def gap_waveform_similarity(reconstructed: np.ndarray, clean: np.ndarray, truth_mask: np.ndarray) -> float:
+    """Return cosine similarity between reconstructed and clean NavIC inside DME gaps."""
+    mask_bool = np.asarray(truth_mask, dtype=bool)
+    if not np.any(mask_bool):
+        return 1.0
+    rec_seg = np.asarray(reconstructed, dtype=np.float64)[mask_bool]
+    clean_seg = np.asarray(clean, dtype=np.float64)[mask_bool]
+    denom = float(np.linalg.norm(rec_seg) * np.linalg.norm(clean_seg))
+    if denom <= 1e-12:
+        return 0.0
+    return float(np.dot(rec_seg, clean_seg) / denom)

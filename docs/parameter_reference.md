@@ -26,7 +26,8 @@ Metrics are:
 - `event_detection_rate`: complete DME-pair events detected
 - `false_event_count`: predicted event runs with no overlap with injected events
 - `blanked_sample_count`: number of samples selected by the blanking command
-- `residual_interference_power_ratio`: contaminated-sample interference power after blanking divided by the original contaminated-sample interference power
+- `residual_interference_power_ratio`: contaminated-sample interference power after reconstruction divided by the original contaminated-sample interference power
+- `gap_waveform_match`: cosine similarity between the in-place reconstructed waveform and `clean` inside the DME-contaminated gaps
 - `post_corr_snr_db`: post-correlation NavIC PRN peak power divided by out-of-phase correlation noise variance (in dB)
 - `snr_recovery_db`: improvement in `post_corr_snr_db` relative to the unmitigated received signal
 - `effective_cn0_dbhz`: post-correlation effective carrier-to-noise density ratio $C/N_0$ in dB-Hz

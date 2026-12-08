@@ -9,7 +9,7 @@ import numpy as np
 import torch
 
 from .core import SimulationConfig, amplitude_detector, apply_blanking, generate_trial, wavelet_detector
-from .receiver import recover_navic_signal
+from .receiver import BlindAcquisitionResult, blind_acquire_navic, gap_waveform_similarity, reconstruct_navic_in_place, recover_navic_signal
 from .wavelet_model import event_metrics, expand_mask, make_wavelet_feature_bank
 from .wavelet_sequence import WaveletSequenceDetector
 
@@ -42,8 +42,29 @@ def evaluate_detector(
         cfg.sample_rate,
         cfg.chip_rate,
         cfg.if_frequency,
+        true_offset=trial.code_offset,
+        doppler_hz=trial.doppler_hz,
     )
-    residual_interference_power = float(np.mean((blanked[truth] - trial.clean[truth]) ** 2))
+    prn_codes = {trial.prn_id: trial.code}
+    blind_acq = blind_acquire_navic(
+        blanked,
+        prn_codes,
+        cfg.sample_rate,
+        cfg.chip_rate,
+        cfg.if_frequency,
+        center_offset=trial.code_offset,
+    )
+    rec_res = reconstruct_navic_in_place(
+        trial.received,
+        mask,
+        prn_codes,
+        cfg.sample_rate,
+        cfg.chip_rate,
+        cfg.if_frequency,
+        acquisition=blind_acq,
+    )
+    gap_similarity = gap_waveform_similarity(rec_res.reconstructed, trial.clean, truth)
+    residual_interference_power = float(np.mean((rec_res.reconstructed[truth] - trial.clean[truth]) ** 2))
     original_interference_power = float(np.mean((trial.received[truth] - trial.clean[truth]) ** 2))
     return {
         "detection_probability": float(np.mean(mask[truth])),
@@ -53,6 +74,7 @@ def evaluate_detector(
         "false_event_count": events["false_event_count"],
         "blanked_sample_count": float(np.count_nonzero(mask)),
         "residual_interference_power_ratio": residual_interference_power / max(original_interference_power, 1e-12),
+        "gap_waveform_match": gap_similarity,
         "post_corr_snr_db": recovered_acq.post_corr_snr_db,
         "unmitigated_post_corr_snr_db": unmitigated_acq.post_corr_snr_db,
         "snr_recovery_db": recovered_acq.post_corr_snr_db - unmitigated_acq.post_corr_snr_db,
@@ -114,8 +136,8 @@ def run_experiment(trials: int, seed: int, output_dir: Path) -> None:
         "Signal model: 4.092 MHz samples; 1176.0 MHz DME reply relative to NavIC L5 at 1176.45 MHz.",
         "DME/N X pulses: 3.5 μs nominal half-amplitude duration, 12 μs pair spacing, 18 dB received DME-to-clean-signal power.",
         "",
-        "| Method | Pd | Pfa | Blanking | Event Pd | False events | Residual power | Post-corr SNR (dB) | Recovery (dB) | C/N0 (dB-Hz) | Acq rate |",
-        "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
+        "| Method | Pd | Pfa | Blanking | Event Pd | False events | Residual power | Gap Match | Post-corr SNR (dB) | Recovery (dB) | C/N0 (dB-Hz) | Acq rate |",
+        "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
     ]
     for method in sorted({str(row["method"]) for row in records}):
         subset = [row for row in records if row["method"] == method]
@@ -124,7 +146,7 @@ def run_experiment(trials: int, seed: int, output_dir: Path) -> None:
             f"| {method} | {mean('detection_probability'):.3f} | {mean('false_alarm_rate'):.4f} | "
             f"{mean('blanking_ratio'):.3f} | {mean('event_detection_rate'):.3f} | "
             f"{mean('false_event_count'):.2f} | {mean('residual_interference_power_ratio'):.3f} | "
-            f"{mean('post_corr_snr_db'):.2f} | {mean('snr_recovery_db'):+.2f} | "
+            f"{mean('gap_waveform_match'):.3f} | {mean('post_corr_snr_db'):.2f} | {mean('snr_recovery_db'):+.2f} | "
             f"{mean('effective_cn0_dbhz'):.2f} | {mean('acquisition_success'):.3f} |"
         )
     (output_dir / "detection_results.md").write_text("\n".join(report_lines) + "\n", encoding="utf-8")

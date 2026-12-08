@@ -42,7 +42,7 @@ function renderMetrics(m, rec) {
   const data = [
     ["DME samples found", pct(m.detection_probability), "Injected pulse samples caught", "good"],
     ["False alarms", pct(m.false_alarm_rate, 2), "Clean samples flagged", "watch"],
-    ["Pulse pairs caught", pct(m.event_detection_rate), "Complete DME pairs detected", "good"],
+    ["In-gap NavIC match", pct(m.gap_waveform_match), "Waveform match inside DME gaps", "good"],
     ["DME power removed", pct(removed), "Interference energy suppressed", "good"],
     ["Satellite lock", det.acquisition_success ? `PRN ${det.prn_id} · Locked` : `PRN ${det.prn_id} · Missed`, `Delay err ${det.code_error_chips >= 0 ? "+" : ""}${det.code_error_chips.toFixed(2)} ch`, det.acquisition_success ? "good" : "watch"],
     ["Post-corr SNR", `${m.post_corr_snr_db.toFixed(2)} dB`, `C/N₀ = ${m.effective_cn0_dbhz.toFixed(1)} dB-Hz`, "good"],
@@ -83,7 +83,7 @@ function renderSummary(m, detector, rec) {
   const label = names[detector] || detector;
   const det = rec.detected;
   $("trial-badge").textContent = `${label} · ${zoomMode === "pulse" && activeView !== "recovery" ? "Zoomed on Pulse #1" : "Full trial"}`;
-  $("trial-summary").innerHTML = `<b>${label}</b> caught <b>${pct(m.detection_probability)}</b> of DME samples (<b>${pct(m.false_alarm_rate, 2)}</b> false alarms). From the blanked signal, the receiver locked onto <b>PRN ${det.prn_id}</b> at <b>${det.doppler_hz >= 0 ? "+" : ""}${det.doppler_hz.toFixed(0)} Hz</b> Doppler and recovered <b>${m.post_corr_snr_db.toFixed(2)} dB</b> post-correlation SNR (<b>${signedDb(m.snr_recovery_db)}</b> gain).`;
+  $("trial-summary").innerHTML = `<b>${label}</b> caught <b>${pct(m.detection_probability)}</b> of DME samples (<b>${pct(m.false_alarm_rate, 2)}</b> false alarms). From the unblanked signal, the receiver locked onto <b>PRN ${det.prn_id}</b> at <b>${det.doppler_hz >= 0 ? "+" : ""}${det.doppler_hz.toFixed(0)} Hz</b>, reconstructed the missing NavIC chips inside the gaps (<b>${pct(m.gap_waveform_match)}</b> match), and achieved <b>${m.post_corr_snr_db.toFixed(2)} dB</b> post-correlation SNR (<b>${signedDb(m.snr_recovery_db)}</b> gain).`;
 }
 
 function activeDataSlice() {
@@ -104,8 +104,9 @@ const seriesSpecs = {
     ["Blanking decision", "#298f72", "mask", 1.6],
   ],
   blanking: [
-    ["Before blanking", "#b2bdb5", "input", 1.15],
-    ["After blanking (fed to PRN)", "#298f72", "blanked", 1.75],
+    ["Before (raw with DME)", "#c4cbc6", "input", 1.1],
+    ["Clean NavIC reference", "#5e6d64", "clean", 1.2],
+    ["In-place recovered NavIC", "#298f72", "reconstructed", 1.85],
   ],
 };
 
@@ -363,8 +364,8 @@ function drawChart() {
       ? "Zoomed detector decision: when the amber wavelet evidence crosses the dashed threshold, the green blanking mask turns ON across both pulses."
       : "Compare the amber detector evidence against the dashed threshold. Overlap between green mask and coral truth is true detection; green outside coral is a false alarm.",
     blanking: zoomMode === "pulse"
-      ? "Zoomed blanking effect: the giant DME pulse spikes (gray) are cleanly zeroed out (green), leaving the surrounding NavIC samples untouched for PRN correlation."
-      : "Flagged samples are zeroed (green). Switch to “4. NavIC Recovery” to see how PRN correlation extracts the NavIC peak from this blanked stream.",
+      ? "Zoomed in-place recovery: instead of leaving flat zeros inside the coral DME pulse band, the green line restores the recovered NavIC BPSK chips matching the dark gray clean reference!"
+      : "DME spikes (faded gray) are replaced in-place by the recovered NavIC chips (green) inside flagged regions instead of leaving zeros. Zoom to DME pulse to see the restored chips.",
   };
   $("chart-caption").textContent = captions[activeView];
   drawHoverOverlay(ctx);

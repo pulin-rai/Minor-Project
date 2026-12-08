@@ -11,7 +11,7 @@ import torch
 from plotly.subplots import make_subplots
 
 from dme_sim.core import SimulationConfig, amplitude_detector, apply_blanking, generate_trial, gold_code, wavelet_detector
-from dme_sim.receiver import blind_acquire_navic
+from dme_sim.receiver import blind_acquire_navic, gap_waveform_similarity, reconstruct_navic_in_place
 from dme_sim.wavelet_model import event_metrics, expand_mask, make_wavelet_feature_bank, make_wavelet_features
 from dme_sim.wavelet_sequence import WaveletSequenceDetector
 
@@ -46,17 +46,19 @@ def stft_magnitude(signal: np.ndarray, sample_rate: float) -> tuple[np.ndarray, 
     return starts / sample_rate * 1000, frequencies / 1000, magnitude.T
 
 
-def waveform_figure(trial, mask: np.ndarray, detector_name: str) -> go.Figure:
+def waveform_figure(trial, mask: np.ndarray, detector_name: str, reconstructed: np.ndarray | None = None) -> go.Figure:
     sample_rate = 4.092e6
     time = np.arange(trial.received.size) / sample_rate * 1000
     figure = go.Figure()
     figure.add_trace(go.Scattergl(x=time, y=trial.received, name="Received", line={"color": "#4ca6c8", "width": 1}))
-    figure.add_trace(go.Scattergl(x=time, y=apply_blanking(trial.received, mask), name="Blanked IF", line={"color": "#3fd4a5", "width": 1}))
+    figure.add_trace(go.Scattergl(x=time, y=apply_blanking(trial.received, mask), name="Blanked (zeros)", line={"color": "#f0a35b", "width": 1}, visible="legendonly"))
+    if reconstructed is not None:
+        figure.add_trace(go.Scattergl(x=time, y=reconstructed, name="In-place recovered NavIC", line={"color": "#3fd4a5", "width": 1.3}))
     figure.add_trace(go.Scattergl(x=time, y=trial.clean, name="Clean reference", line={"color": "#dce7df", "width": 1}))
     figure.add_trace(go.Scattergl(x=time, y=mask.astype(float) * np.max(np.abs(trial.received)), name=f"{detector_name} mask", line={"color": "#e46d78", "width": 2}, opacity=0.35))
     for start, end in trial.truth_events:
         figure.add_vrect(x0=start / sample_rate * 1000, x1=end / sample_rate * 1000, fillcolor="#e46d78", opacity=0.12, line_width=0)
-    figure.update_layout(height=430, template="plotly_dark", margin={"l": 10, "r": 10, "t": 35, "b": 10}, title="Received signal, clean reference, and detected DME regions", xaxis_title="Time (ms)", yaxis_title="Amplitude", legend={"orientation": "h"})
+    figure.update_layout(height=430, template="plotly_dark", margin={"l": 10, "r": 10, "t": 35, "b": 10}, title="Received signal, clean reference, and in-place recovered NavIC", xaxis_title="Time (ms)", yaxis_title="Amplitude", legend={"orientation": "h"})
     return figure
 
 
@@ -115,17 +117,19 @@ def metrics(mask: np.ndarray, trial, config: SimulationConfig) -> dict[str, floa
     prn_codes = {pid: gold_code(pid, config.code_length) for pid in range(1, 5)}
     recovered_acq = blind_acquire_navic(blanked, prn_codes, config.sample_rate, config.chip_rate, config.if_frequency, center_offset=trial.code_offset)
     unmitigated_acq = blind_acquire_navic(trial.received, prn_codes, config.sample_rate, config.chip_rate, config.if_frequency, center_offset=trial.code_offset)
+    rec_result = reconstruct_navic_in_place(trial.received, mask, prn_codes, config.sample_rate, config.chip_rate, config.if_frequency, acquisition=recovered_acq)
+    reconstructed_acq = blind_acquire_navic(rec_result.reconstructed, prn_codes, config.sample_rate, config.chip_rate, config.if_frequency, center_offset=trial.code_offset)
     original_power = np.mean((trial.received[trial.truth_mask] - trial.clean[trial.truth_mask]) ** 2)
-    residual_power = np.mean((blanked[trial.truth_mask] - trial.clean[trial.truth_mask]) ** 2)
+    residual_power = np.mean((rec_result.reconstructed[trial.truth_mask] - trial.clean[trial.truth_mask]) ** 2)
     return {
         "Detection probability": float(np.mean(mask[trial.truth_mask])),
         "False alarm rate": float(np.mean(mask[~trial.truth_mask])),
-        "Event detection": event["event_detection_rate"],
+        "Gap NavIC match": gap_waveform_similarity(rec_result.reconstructed, trial.clean, trial.truth_mask),
         "Residual interference power": float(residual_power / max(original_power, 1e-12)),
-        "Post-corr SNR (dB)": recovered_acq.post_corr_snr_db,
-        "SNR recovery (dB)": recovered_acq.post_corr_snr_db - unmitigated_acq.post_corr_snr_db,
-        "Effective C/N0 (dB-Hz)": recovered_acq.effective_cn0_dbhz,
-        "Peak / Noise RMS": float(np.max(recovered_acq.correlation_profile)),
+        "Post-corr SNR (dB)": reconstructed_acq.post_corr_snr_db,
+        "SNR recovery (dB)": reconstructed_acq.post_corr_snr_db - unmitigated_acq.post_corr_snr_db,
+        "Effective C/N0 (dB-Hz)": reconstructed_acq.effective_cn0_dbhz,
+        "Peak / Noise RMS": float(np.max(reconstructed_acq.correlation_profile)),
     }
 
 
@@ -204,7 +208,7 @@ def main() -> None:
     for row_start in range(0, len(metric_items), 4):
         cols = st.columns(4)
         for column, (label, value) in zip(cols, metric_items[row_start : row_start + 4]):
-            if "probability" in label or "rate" in label or "detection" in label or "power" in label:
+            if "probability" in label or "rate" in label or "detection" in label or "power" in label or "match" in label:
                 format_value = f"{value:.1%}"
             elif "recovery" in label:
                 format_value = f"{value:+.2f} dB"
@@ -217,6 +221,8 @@ def main() -> None:
     blanked = apply_blanking(trial.received, mask)
     prn_codes = {pid: gold_code(pid, config.code_length) for pid in range(1, 5)}
     recovered_acq = blind_acquire_navic(blanked, prn_codes, config.sample_rate, config.chip_rate, config.if_frequency, center_offset=trial.code_offset)
+    rec_result = reconstruct_navic_in_place(trial.received, mask, prn_codes, config.sample_rate, config.chip_rate, config.if_frequency, acquisition=recovered_acq)
+    reconstructed_acq = blind_acquire_navic(rec_result.reconstructed, prn_codes, config.sample_rate, config.chip_rate, config.if_frequency, center_offset=trial.code_offset)
     unmitigated_acq = blind_acquire_navic(trial.received, prn_codes, config.sample_rate, config.chip_rate, config.if_frequency, center_offset=trial.code_offset)
     oracle_acq = blind_acquire_navic(apply_blanking(trial.received, trial.truth_mask), prn_codes, config.sample_rate, config.chip_rate, config.if_frequency, center_offset=trial.code_offset)
 
@@ -232,9 +238,9 @@ def main() -> None:
         with left:
             st.plotly_chart(spectrogram_figure(trial), use_container_width=True)
         with right:
-            st.plotly_chart(waveform_figure(trial, mask, detector_name), use_container_width=True)
+            st.plotly_chart(waveform_figure(trial, mask, detector_name, reconstructed=rec_result.reconstructed), use_container_width=True)
     with recovery_tab:
-        st.plotly_chart(recovery_figure(unmitigated_acq, recovered_acq, oracle_acq), use_container_width=True)
+        st.plotly_chart(recovery_figure(unmitigated_acq, reconstructed_acq, oracle_acq), use_container_width=True)
     with evidence:
         st.plotly_chart(evidence_figure(trial, score, mask, f"{detector_name} evidence"), use_container_width=True)
         st.plotly_chart(feature_figure(trial), use_container_width=True)
@@ -255,7 +261,7 @@ def main() -> None:
         with col_a:
             figure = go.Figure()
             for row in rows:
-                figure.add_trace(go.Bar(name=row["Detector"], x=["Detection", "False alarm", "Event detection"], y=[row["Detection probability"], row["False alarm rate"], row["Event detection"]]))
+                figure.add_trace(go.Bar(name=row["Detector"], x=["Detection", "False alarm", "Gap NavIC match"], y=[row["Detection probability"], row["False alarm rate"], row["Gap NavIC match"]]))
             figure.update_layout(barmode="group", height=380, template="plotly_dark", title="Detection rates on this trial", yaxis={"range": [0, 1], "title": "Rate"})
             st.plotly_chart(figure, use_container_width=True)
         with col_b:

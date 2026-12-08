@@ -8,9 +8,10 @@ SimulationConfig
     -> DWT feature bank
     -> temporal detection model / classical detector
     -> Boolean DME mask
-    -> apply_blanking() -> zeroed IF signal
-    -> recover_navic_signal() / acquire_navic_signal() (FFT PRN correlation)
-    -> sample, event, residual-power, post-correlation SNR & C/N0 metrics
+    -> apply_blanking() -> temporary zeroed IF
+    -> blind_acquire_navic() (2D PRN × Doppler FFT correlation)
+    -> reconstruct_navic_in_place() (fill blanked gaps with recovered NavIC chips)
+    -> sample, event, residual-power, gap-match, post-correlation SNR & C/N0 metrics
     -> CSV, Markdown, FastAPI, Streamlit, and Web UI
 ```
 

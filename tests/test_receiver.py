@@ -1,7 +1,15 @@
 import numpy as np
 
 from dme_sim.core import SimulationConfig, amplitude_detector, apply_blanking, generate_trial, gold_code
-from dme_sim.receiver import acquire_navic_signal, blind_acquire_navic, despread_prompt, make_prn_replica, recover_navic_signal
+from dme_sim.receiver import (
+    acquire_navic_signal,
+    blind_acquire_navic,
+    despread_prompt,
+    gap_waveform_similarity,
+    make_prn_replica,
+    reconstruct_navic_in_place,
+    recover_navic_signal,
+)
 
 
 def test_make_prn_replica_expands_chips():
@@ -138,4 +146,34 @@ def test_blind_acquire_finds_unknown_prn_offset_doppler_and_bit():
     assert abs(res.detected_doppler_hz - (-2250.0)) <= 200.0
     assert res.detected_data_bit == -1
     assert res.prn_scan_scores[3] > res.prn_scan_scores[1] * 1.8
+
+
+def test_reconstruct_navic_in_place_fills_blanked_gaps_accurately():
+    config = SimulationConfig(samples=4096)
+    rng = np.random.default_rng(88)
+    trial = generate_trial(
+        config,
+        rng,
+        snr_db=-10.0,
+        dme_snr_db=24.0,
+        prn_id=2,
+        code_offset=915,
+        doppler_hz=1750.0,
+        data_bit=1,
+        use_gold_code=True,
+    )
+    prn_codes = {pid: gold_code(pid, config.code_length) for pid in range(1, 5)}
+    res = reconstruct_navic_in_place(
+        trial.received,
+        trial.truth_mask,
+        prn_codes,
+        config.sample_rate,
+        config.chip_rate,
+        config.if_frequency,
+    )
+
+    np.testing.assert_array_equal(res.reconstructed[~trial.truth_mask], trial.received[~trial.truth_mask])
+    assert np.any(res.reconstructed[trial.truth_mask] != 0.0)
+    assert 0.6 <= res.estimated_amplitude <= 1.4
+    assert gap_waveform_similarity(res.reconstructed, trial.clean, trial.truth_mask) > 0.90
 

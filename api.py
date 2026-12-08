@@ -20,7 +20,7 @@ from dme_sim.core import (
     gold_code,
     wavelet_detector,
 )
-from dme_sim.receiver import blind_acquire_navic
+from dme_sim.receiver import blind_acquire_navic, gap_waveform_similarity, reconstruct_navic_in_place
 from dme_sim.wavelet_model import event_metrics, expand_mask, make_wavelet_feature_bank
 from dme_sim.wavelet_sequence import WaveletSequenceDetector
 
@@ -78,6 +78,23 @@ def detection_and_blind_recovery(
         config.if_frequency,
         center_offset=trial.code_offset,
     )
+    rec_result = reconstruct_navic_in_place(
+        trial.received,
+        mask,
+        prn_codes,
+        config.sample_rate,
+        config.chip_rate,
+        config.if_frequency,
+        acquisition=recovered_acq,
+    )
+    reconstructed_acq = blind_acquire_navic(
+        rec_result.reconstructed,
+        prn_codes,
+        config.sample_rate,
+        config.chip_rate,
+        config.if_frequency,
+        center_offset=trial.code_offset,
+    )
 
     prn_match = recovered_acq.detected_prn_id == trial.prn_id
     raw_err = (recovered_acq.detected_offset_samples - trial.code_offset + period // 2) % period - period // 2
@@ -91,8 +108,9 @@ def detection_and_blind_recovery(
     unm_acq_ok = bool(unm_prn_match and abs(unm_err) <= samples_per_chip // 2)
 
     original_interference_power = float(np.mean((trial.received[trial.truth_mask] - trial.clean[trial.truth_mask]) ** 2))
-    residual_interference_power = float(np.mean((blanked[trial.truth_mask] - trial.clean[trial.truth_mask]) ** 2))
+    residual_interference_power = float(np.mean((rec_result.reconstructed[trial.truth_mask] - trial.clean[trial.truth_mask]) ** 2))
     residual_ratio = residual_interference_power / max(original_interference_power, 1e-12)
+    gap_match = gap_waveform_similarity(rec_result.reconstructed, trial.clean, trial.truth_mask)
 
     metrics = {
         "detection_probability": float(np.mean(mask[trial.truth_mask])),
@@ -102,12 +120,14 @@ def detection_and_blind_recovery(
         "false_event_count": event["false_event_count"],
         "blanked_sample_count": float(np.count_nonzero(mask)),
         "residual_interference_power_ratio": residual_ratio,
-        "post_corr_snr_db": recovered_acq.post_corr_snr_db,
+        "gap_waveform_match": gap_match,
+        "estimated_amplitude": rec_result.estimated_amplitude,
+        "post_corr_snr_db": reconstructed_acq.post_corr_snr_db,
         "unmitigated_post_corr_snr_db": unmitigated_acq.post_corr_snr_db,
-        "snr_recovery_db": recovered_acq.post_corr_snr_db - unmitigated_acq.post_corr_snr_db,
-        "effective_cn0_dbhz": recovered_acq.effective_cn0_dbhz,
+        "snr_recovery_db": reconstructed_acq.post_corr_snr_db - unmitigated_acq.post_corr_snr_db,
+        "effective_cn0_dbhz": reconstructed_acq.effective_cn0_dbhz,
         "acquisition_success": float(acquisition_success),
-        "peak_to_next_ratio": recovered_acq.peak_to_next_ratio,
+        "peak_to_next_ratio": reconstructed_acq.peak_to_next_ratio,
         "code_phase_error_chips": code_error_chips,
     }
     recovery = {
@@ -123,6 +143,7 @@ def detection_and_blind_recovery(
             "doppler_hz": recovered_acq.detected_doppler_hz,
             "data_bit": recovered_acq.detected_data_bit,
             "prompt_value": recovered_acq.prompt_value,
+            "estimated_amplitude": rec_result.estimated_amplitude,
             "code_error_chips": code_error_chips,
             "doppler_error_hz": doppler_error_hz,
             "prn_match": prn_match,
@@ -130,7 +151,7 @@ def detection_and_blind_recovery(
             "acquisition_success": acquisition_success,
         },
         "lags_chips": recovered_acq.lags_chips.tolist(),
-        "blanked_corr": recovered_acq.correlation_profile.tolist(),
+        "blanked_corr": reconstructed_acq.correlation_profile.tolist(),
         "unmitigated_corr": unmitigated_acq.correlation_profile.tolist(),
         "oracle_corr": oracle_acq.correlation_profile.tolist(),
         "prn_scan": [
@@ -156,7 +177,7 @@ def detection_and_blind_recovery(
             "peak_to_next_ratio": oracle_acq.peak_to_next_ratio,
         },
     }
-    return metrics, recovery
+    return metrics, recovery, rec_result
 
 
 @app.get("/health")
@@ -223,7 +244,7 @@ def simulate(
         threshold_value = float(checkpoint["threshold"])
         score_label = "Learned Haar + db4 probability"
 
-    metrics, recovery = detection_and_blind_recovery(mask, trial, config)
+    metrics, recovery, rec_result = detection_and_blind_recovery(mask, trial, config)
     blanked = apply_blanking(trial.received, mask)
     stride = max(1, samples // 1800)
     indices = np.arange(0, samples, stride)
@@ -248,6 +269,8 @@ def simulate(
             "index": indices.tolist(),
             "input": trial.received[indices].tolist(),
             "blanked": blanked[indices].tolist(),
+            "reconstructed": rec_result.reconstructed[indices].tolist(),
+            "estimated_navic": rec_result.estimated_navic[indices].tolist(),
             "clean": trial.clean[indices].tolist(),
             "truth": trial.truth_mask[indices].astype(int).tolist(),
             "mask": mask[indices].astype(int).tolist(),
@@ -257,6 +280,8 @@ def simulate(
             "index": zoom_idx.tolist(),
             "input": trial.received[zoom_idx].tolist(),
             "blanked": blanked[zoom_idx].tolist(),
+            "reconstructed": rec_result.reconstructed[zoom_idx].tolist(),
+            "estimated_navic": rec_result.estimated_navic[zoom_idx].tolist(),
             "clean": trial.clean[zoom_idx].tolist(),
             "truth": trial.truth_mask[zoom_idx].astype(int).tolist(),
             "mask": mask[zoom_idx].astype(int).tolist(),
