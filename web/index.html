@@ -14,42 +14,82 @@
       </header>
 
       <section class="intro" id="top">
-        <div><p class="eyebrow">DME INTERFERENCE · DETECTION &amp; RECOVERY STUDY</p><h1>See what the detector sees—and what NavIC recovers.</h1><p class="intro-copy">A guided look at simulated DME pulse interference in a NavIC-like signal: from wavelet detection and blanking to PRN-code acquisition and post-correlation SNR recovery.</p></div>
-        <div class="scope-note"><span class="note-icon">i</span><span><b>What this shows</b><br>DME detection, sample blanking, and PRN-code despreading (acquisition &amp; C/N₀ recovery). Positioning fix is outside this stage.</span></div>
+        <div>
+          <p class="eyebrow">DME INTERFERENCE · DETECTION &amp; RECOVERY STUDY</p>
+          <h1>Spot the pulse, blank it out, recover the satellite.</h1>
+          <p class="intro-copy">Each run simulates a NavIC Gold-code signal (with PRN ID, time delay, Doppler shift, and data bit) buried under noise and DME pulses—then detects the interference, blanks it, and recovers the NavIC signal.</p>
+        </div>
+        <div class="scope-note"><span class="note-icon">i</span><span><b>What this shows</b><br>DME detection, sample blanking, and PRN×Doppler acquisition (code lock, C/N₀, and data bit recovery).</span></div>
       </section>
 
       <section class="workspace">
         <aside class="setup card">
           <div class="section-kicker"><span>01</span> SET UP A TRIAL</div>
-          <h2>Choose conditions</h2><p class="muted">Each run uses the same simulated input for every view below.</p>
-          <label class="field-label" for="detector">Detection method</label><select id="detector"><option value="learned">Learned wavelet</option><option value="db4">Wavelet · db4</option><option value="db2">Wavelet · db2</option><option value="amplitude">Amplitude threshold</option></select>
+          <h2>Choose conditions</h2><p class="muted">Adjust interference strength and switch views on the same signal.</p>
+          <label class="field-label" for="detector">Detection method</label><select id="detector"><option value="learned">Learned wavelet (Haar + db4 CNN)</option><option value="db4">Wavelet · db4 threshold</option><option value="db2">Wavelet · db2 threshold</option><option value="amplitude">Amplitude threshold</option></select>
           <label class="field-label" for="samples">Signal length</label><select id="samples"><option>2048</option><option selected>4096</option><option>8192</option></select>
-          <div class="slider-field"><label for="snr">Background noise <output id="snr-value">−10 dB</output></label><input id="snr" type="range" min="-15" max="-5" value="-10" step="1"><div class="range-hint"><span>More noise</span><span>Less noise</span></div></div>
-          <div class="slider-field"><label for="dme-snr">Interference above signal <output id="dme-snr-value">18 dB</output></label><input id="dme-snr" type="range" min="18" max="30" value="18" step="1"><div class="range-hint"><span>Lower</span><span>Higher</span></div></div>
-          <details class="advanced"><summary>Pulse shape &amp; traffic</summary><div class="advanced-fields"><div class="spec-row"><span>Pulse duration</span><b>3.5 μs nominal</b><small>14 samples at half amplitude; generated jitter stays within 3.0–4.0 μs.</small></div><div class="spec-row"><span>Pair spacing</span><b>12 μs · X code</b><small>49 samples at 4.092 MHz; timing variation stays within ±0.25 μs.</small></div><label for="events">Pulse pairs in this trial</label><select id="events"><option value="random" selected>Random ground replies</option><option value="1">1 pair</option><option value="2">2 pairs</option><option value="3">3 pairs</option></select><small class="scope-small">Carrier model: 1176.0 MHz DME reply relative to NavIC L5 at 1176.45 MHz, represented at 450 kHz equivalent baseband.</small></div></details>
-          <button id="run" class="run-button" type="button"><span>↻</span> Run simulation</button>
-          <p class="setup-foot">Synthetic data · repeatable seed · not real RF recordings</p>
+          <div class="slider-field"><label for="snr">Background noise (SNR) <output id="snr-value">−10 dB</output></label><input id="snr" type="range" min="-15" max="-5" value="-10" step="1"><div class="range-hint"><span>More noise (-15 dB)</span><span>Less noise (-5 dB)</span></div></div>
+          <div class="slider-field"><label for="dme-snr">DME pulse power <output id="dme-snr-value">18 dB</output></label><input id="dme-snr" type="range" min="18" max="30" value="18" step="1"><div class="range-hint"><span>Moderate (18 dB)</span><span>Severe (30 dB)</span></div></div>
+          <details class="advanced"><summary>Pulse shape &amp; traffic</summary><div class="advanced-fields"><div class="spec-row"><span>Pulse duration</span><b>3.5 μs nominal</b><small>14 samples at half amplitude; jitter stays within 3.0–4.0 μs.</small></div><div class="spec-row"><span>Pair spacing</span><b>12 μs · X code</b><small>49 samples at 4.092 MHz; timing stays within ±0.25 μs.</small></div><label for="events">Pulse pairs in this trial</label><select id="events"><option value="random" selected>Random ground replies</option><option value="1">1 pair</option><option value="2">2 pairs</option><option value="3">3 pairs</option></select><small class="scope-small">450 kHz equivalent baseband offset (1176.0 MHz DME vs 1176.45 MHz NavIC L5).</small></div></details>
+          <div class="button-stack">
+            <button id="run" class="run-button" type="button"><span>↻</span> Run with current seed</button>
+            <button id="randomize" class="secondary-button" type="button">✦ New random trial</button>
+          </div>
+          <p id="seed-foot" class="setup-foot">Seed: 20260930 · Gold PRNs 1–4</p>
         </aside>
 
         <div class="results">
           <section class="card results-card">
-            <div class="result-head"><div><div class="section-kicker"><span>02</span> DETECTION &amp; RECOVERY RESULT</div><h2>How well did it detect DME and recover NavIC?</h2></div><span id="trial-badge" class="trial-badge">Waiting for first run</span></div>
+            <div class="result-head"><div><div class="section-kicker"><span>02</span> DETECTION &amp; NAVIC RECOVERY</div><h2>Did the receiver find DME and lock onto NavIC?</h2></div><span id="trial-badge" class="trial-badge">Waiting for first run</span></div>
             <p id="trial-summary" class="summary">Run a simulation to see how the selected detector performed.</p>
             <div id="metrics" class="metric-grid"></div>
-            <div class="metric-key"><span><i class="key-good"></i>Higher is better</span><span><i class="key-watch"></i>Lower is better</span><span class="metric-explain">Detection rates use injected truth; recovery uses PRN code correlation.</span></div>
+            <div id="blind-proof" class="blind-proof" hidden></div>
+            <div class="metric-key"><span><i class="key-good"></i>Higher is better</span><span><i class="key-watch"></i>Lower is better</span><span class="metric-explain">Top row: DME detection. Bottom row: NavIC PRN recovery.</span></div>
           </section>
 
           <section class="card signal-card">
-            <div class="result-head signal-head"><div><div class="section-kicker"><span>03</span> SIGNAL INSPECTOR</div><h2>Follow the signal, then the recovery</h2><p class="muted">Time runs left to right across the IF views; switch to NavIC recovery for the PRN correlation peak.</p></div><div class="view-switch" role="tablist" aria-label="Signal view"><button class="view-button active" data-view="signal" role="tab" aria-selected="true">Signal</button><button class="view-button" data-view="decision" role="tab" aria-selected="false">Detector evidence</button><button class="view-button" data-view="blanking" role="tab" aria-selected="false">After blanking</button><button class="view-button" data-view="recovery" role="tab" aria-selected="false">NavIC recovery</button></div></div>
-            <div class="chart-wrap"><canvas id="main-chart" aria-label="Interactive signal chart"></canvas><div id="chart-empty" class="chart-empty">Waiting for simulated signal…</div></div>
+            <div class="result-head signal-head">
+              <div>
+                <div class="section-kicker"><span>03</span> VISUAL SIGNAL INSPECTOR</div>
+                <h2 id="inspector-title">Inspect each stage step by step</h2>
+                <p id="inspector-sub" class="muted">Hover on any chart for exact values. Use “Zoom to DME pulse” to see the twin pulses clearly.</p>
+              </div>
+              <div class="inspector-controls">
+                <div id="zoom-switch" class="zoom-switch" role="group" aria-label="Time zoom">
+                  <button class="zoom-button active" data-zoom="full" type="button">Full signal</button>
+                  <button class="zoom-button" data-zoom="pulse" type="button">Zoom to DME pulse</button>
+                </div>
+                <div class="view-switch" role="tablist" aria-label="Signal view">
+                  <button class="view-button active" data-view="signal" role="tab" aria-selected="true">1. Raw Input</button>
+                  <button class="view-button" data-view="decision" role="tab" aria-selected="false">2. Wavelet Decision</button>
+                  <button class="view-button" data-view="blanking" role="tab" aria-selected="false">3. After Blanking</button>
+                  <button class="view-button" data-view="recovery" role="tab" aria-selected="false">4. NavIC Recovery</button>
+                </div>
+              </div>
+            </div>
+            <div class="chart-wrap">
+              <canvas id="main-chart" aria-label="Interactive signal chart"></canvas>
+              <div id="chart-tooltip" class="chart-tooltip" hidden></div>
+              <div id="chart-empty" class="chart-empty">Waiting for simulated signal…</div>
+            </div>
             <div id="chart-legend" class="chart-legend"></div>
-            <div id="chart-caption" class="chart-caption">The received signal includes background noise and injected DME pulse pairs. Switch to detector evidence or NavIC recovery to inspect detection and PRN despreading.</div>
+            <div id="recovery-extras" class="recovery-extras" hidden>
+              <div class="mini-panel">
+                <div class="mini-head"><strong>Satellite PRN Search (PRN 1–4)</strong><small>Winning satellite code</small></div>
+                <div id="prn-bars" class="prn-bars"></div>
+              </div>
+              <div class="mini-panel">
+                <div class="mini-head"><strong>Doppler Offset Search</strong><small id="doppler-peak-label">Peak frequency lock</small></div>
+                <canvas id="doppler-chart" class="mini-canvas"></canvas>
+              </div>
+            </div>
+            <div id="chart-caption" class="chart-caption">The received signal contains NavIC BPSK, background noise, and DME pulse pairs.</div>
           </section>
 
-          <section class="card explainer-card"><div class="section-kicker"><span>04</span> END-TO-END PIPELINE</div><div class="steps"><div><b>1</b><span><strong>Simulate</strong><small>Create a clean PRN signal, add noise, inject pulse pairs.</small></span></div><i>→</i><div><b>2</b><span><strong>Detect</strong><small>Wavelet features identify likely interference samples.</small></span></div><i>→</i><div><b>3</b><span><strong>Blank</strong><small>Flagged samples are zeroed to suppress DME pulses.</small></span></div><i>→</i><div><b>4</b><span><strong>Recover</strong><small>PRN correlation lifts the NavIC peak above noise.</small></span></div></div><div class="scope-foot"><b>Model scope</b> Simplified simulation ending at PRN-code acquisition and C/N₀ recovery. Multi-satellite navigation messages and position fixes remain future work.</div></section>
+          <section class="card explainer-card"><div class="section-kicker"><span>04</span> HOW IT WORKS END-TO-END</div><div class="steps"><div><b>1</b><span><strong>Raw Input</strong><small>NavIC PRN signal buried under background noise &amp; DME bursts.</small></span></div><i>→</i><div><b>2</b><span><strong>Wavelet Detect</strong><small>Haar + db4 CNN spots twin DME pulses above threshold.</small></span></div><i>→</i><div><b>3</b><span><strong>Blank Spikes</strong><small>Only flagged DME samples are zeroed; clean samples stay.</small></span></div><i>→</i><div><b>4</b><span><strong>PRN Acquisition</strong><small>PRN × Doppler correlation lifts the NavIC peak above noise.</small></span></div></div><div class="scope-foot"><b>Scope note</b> Single-channel equivalent-baseband simulation ending at PRN lock, C/N₀, and data bit recovery. Multi-satellite navigation fixes remain future work.</div></section>
         </div>
       </section>
-      <footer><span>Signal Lab · DME wavelet detector &amp; NavIC recovery</span><span id="mse-label">PRN despreading enabled</span></footer>
+      <footer><span>Signal Lab · DME wavelet detector &amp; NavIC recovery</span><span id="mse-label">2D PRN×Doppler acquisition</span></footer>
     </main>
     <script type="module" src="/src/main.js"></script>
   </body>

@@ -10,8 +10,8 @@ import streamlit as st
 import torch
 from plotly.subplots import make_subplots
 
-from dme_sim.core import SimulationConfig, amplitude_detector, apply_blanking, generate_trial, wavelet_detector
-from dme_sim.receiver import acquire_navic_signal, despread_prompt, recover_navic_signal
+from dme_sim.core import SimulationConfig, amplitude_detector, apply_blanking, generate_trial, gold_code, wavelet_detector
+from dme_sim.receiver import blind_acquire_navic
 from dme_sim.wavelet_model import event_metrics, expand_mask, make_wavelet_feature_bank, make_wavelet_features
 from dme_sim.wavelet_sequence import WaveletSequenceDetector
 
@@ -93,34 +93,28 @@ def feature_figure(trial) -> go.Figure:
 
 
 def recovery_figure(unmitigated_acq, blanked_acq, oracle_acq) -> go.Figure:
-    figure = go.Figure()
-    lags = blanked_acq.correlation_lags_chips
-    figure.add_trace(go.Scatter(x=lags, y=unmitigated_acq.correlation_profile, name="Unmitigated DME", line={"color": "#e46d78", "width": 2}))
-    figure.add_trace(go.Scatter(x=lags, y=blanked_acq.correlation_profile, name="Recovered after blanking", line={"color": "#3fd4a5", "width": 2.5}))
-    figure.add_trace(go.Scatter(x=lags, y=oracle_acq.correlation_profile, name="Oracle truth blanking", line={"color": "#dce7df", "width": 1.5, "dash": "dot"}))
-    figure.update_layout(
-        height=430,
-        template="plotly_dark",
-        margin={"l": 10, "r": 10, "t": 35, "b": 10},
-        title="NavIC PRN code correlation recovery around true code phase",
-        xaxis_title="Code phase offset (chips)",
-        yaxis_title="Normalized correlation magnitude",
-        legend={"orientation": "h"},
-    )
+    figure = make_subplots(rows=1, cols=2, subplot_titles=("PRN Correlation Peak (× Noise RMS)", "Satellite PRN Scan"))
+    lags = blanked_acq.correlation_lags_chips if hasattr(blanked_acq, "correlation_lags_chips") else blanked_acq.lags_chips
+    figure.add_trace(go.Scatter(x=lags, y=unmitigated_acq.correlation_profile, name="Unmitigated DME", line={"color": "#e46d78", "width": 2}), row=1, col=1)
+    figure.add_trace(go.Scatter(x=lags, y=blanked_acq.correlation_profile, name="Recovered after blanking", line={"color": "#3fd4a5", "width": 2.5}), row=1, col=1)
+    figure.add_trace(go.Scatter(x=lags, y=oracle_acq.correlation_profile, name="Oracle truth blanking", line={"color": "#dce7df", "width": 1.5, "dash": "dot"}), row=1, col=1)
+    prns = sorted(blanked_acq.prn_scan_scores.keys())
+    scores = [blanked_acq.prn_scan_scores[p] for p in prns]
+    colors = ["#3fd4a5" if p == blanked_acq.detected_prn_id else "#4e5c57" for p in prns]
+    figure.add_trace(go.Bar(x=[f"PRN {p}" for p in prns], y=scores, name="Peak / Noise RMS", marker_color=colors), row=1, col=2)
+    figure.update_layout(height=430, template="plotly_dark", margin={"l": 10, "r": 10, "t": 45, "b": 10}, legend={"orientation": "h"})
+    figure.update_xaxes(title_text="Code phase offset (chips)", row=1, col=1)
+    figure.update_yaxes(title_text="Correlation / Noise RMS", row=1, col=1)
+    figure.update_yaxes(title_text="Peak / Noise RMS", row=1, col=2)
     return figure
 
 
 def metrics(mask: np.ndarray, trial, config: SimulationConfig) -> dict[str, float]:
     event = event_metrics(mask, trial.truth_mask, trial.truth_events)
-    blanked, recovered_acq, unmitigated_acq = recover_navic_signal(
-        trial.received,
-        mask,
-        trial.clean,
-        trial.code,
-        config.sample_rate,
-        config.chip_rate,
-        config.if_frequency,
-    )
+    blanked = apply_blanking(trial.received, mask)
+    prn_codes = {pid: gold_code(pid, config.code_length) for pid in range(1, 5)}
+    recovered_acq = blind_acquire_navic(blanked, prn_codes, config.sample_rate, config.chip_rate, config.if_frequency, center_offset=trial.code_offset)
+    unmitigated_acq = blind_acquire_navic(trial.received, prn_codes, config.sample_rate, config.chip_rate, config.if_frequency, center_offset=trial.code_offset)
     original_power = np.mean((trial.received[trial.truth_mask] - trial.clean[trial.truth_mask]) ** 2)
     residual_power = np.mean((blanked[trial.truth_mask] - trial.clean[trial.truth_mask]) ** 2)
     return {
@@ -131,7 +125,7 @@ def metrics(mask: np.ndarray, trial, config: SimulationConfig) -> dict[str, floa
         "Post-corr SNR (dB)": recovered_acq.post_corr_snr_db,
         "SNR recovery (dB)": recovered_acq.post_corr_snr_db - unmitigated_acq.post_corr_snr_db,
         "Effective C/N0 (dB-Hz)": recovered_acq.effective_cn0_dbhz,
-        "Prompt amplitude": recovered_acq.prompt_amplitude_ratio,
+        "Peak / Noise RMS": float(np.max(recovered_acq.correlation_profile)),
     }
 
 
@@ -161,7 +155,7 @@ def detect(trial, detector_name: str, pair_spacing: int, pulse_width: int, thres
 
 def main() -> None:
     st.title("DME Wavelet Detection & NavIC Recovery Workbench")
-    st.caption("One matched simulation trial, four detectors, blanking, and PRN-code NavIC acquisition recovery.")
+    st.caption("Simulates a Gold-code NavIC signal (PRN, code delay, Doppler, and bit) and recovers it via PRN×Doppler acquisition after DME blanking.")
     with st.sidebar.form("controls"):
         st.header("Trial controls")
         samples = st.select_slider("Samples", options=[2048, 4096, 8192], value=4096)
@@ -180,7 +174,26 @@ def main() -> None:
     samples, snr_db, dme_snr_db, dme_events, seed = st.session_state.trial_parameters
     dme_width, dme_spacing = 14, 49
     config = SimulationConfig(samples=samples, dme_width=dme_width, dme_spacing=dme_spacing, dme_events=dme_events)
-    trial = generate_trial(config, np.random.default_rng(seed), snr_db, dme_snr_db)
+
+    navic_rng = np.random.default_rng(int(seed) ^ 0x5A5A5A)
+    prn_id = int(navic_rng.integers(1, 5))
+    spc = int(round(config.sample_rate / config.chip_rate))
+    period = config.code_length * spc
+    code_offset = int(navic_rng.integers(0, period))
+    doppler_hz = float(navic_rng.uniform(0.0, 4000.0)) if config.if_frequency == 0.0 else float(navic_rng.uniform(-4000.0, 4000.0))
+    data_bit = int(navic_rng.choice([-1, 1]))
+    trial = generate_trial(
+        config,
+        np.random.default_rng(seed),
+        snr_db,
+        dme_snr_db,
+        prn_id=prn_id,
+        code_offset=code_offset,
+        doppler_hz=doppler_hz,
+        data_bit=data_bit,
+        use_gold_code=True,
+    )
+
     active_name = detector_name.replace(" ", "_")
     if detector_name == "learned wavelet" and load_model() is None:
         st.error("The trained wavelet checkpoint is missing. Run train_wavelet_sequence.py first.")
@@ -191,36 +204,28 @@ def main() -> None:
     for row_start in range(0, len(metric_items), 4):
         cols = st.columns(4)
         for column, (label, value) in zip(cols, metric_items[row_start : row_start + 4]):
-            if "probability" in label or "rate" in label or "detection" in label or "amplitude" in label or "power" in label:
+            if "probability" in label or "rate" in label or "detection" in label or "power" in label:
                 format_value = f"{value:.1%}"
             elif "recovery" in label:
                 format_value = f"{value:+.2f} dB"
-            elif "dB" in label:
+            elif "dB" in label or "RMS" in label:
                 format_value = f"{value:.2f}"
             else:
                 format_value = f"{value:.3f}"
             column.metric(label, format_value)
 
-    blanked, recovered_acq, unmitigated_acq = recover_navic_signal(
-        trial.received, mask, trial.clean, trial.code, config.sample_rate, config.chip_rate, config.if_frequency
-    )
-    oracle_acq = acquire_navic_signal(
-        apply_blanking(trial.received, trial.truth_mask),
-        trial.clean,
-        trial.code,
-        config.sample_rate,
-        config.chip_rate,
-        config.if_frequency,
-    )
-    prompt_symbols = despread_prompt(
-        blanked, trial.code, config.sample_rate, config.chip_rate, config.if_frequency, offset=recovered_acq.detected_offset_samples
-    )
+    blanked = apply_blanking(trial.received, mask)
+    prn_codes = {pid: gold_code(pid, config.code_length) for pid in range(1, 5)}
+    recovered_acq = blind_acquire_navic(blanked, prn_codes, config.sample_rate, config.chip_rate, config.if_frequency, center_offset=trial.code_offset)
+    unmitigated_acq = blind_acquire_navic(trial.received, prn_codes, config.sample_rate, config.chip_rate, config.if_frequency, center_offset=trial.code_offset)
+    oracle_acq = blind_acquire_navic(apply_blanking(trial.received, trial.truth_mask), prn_codes, config.sample_rate, config.chip_rate, config.if_frequency, center_offset=trial.code_offset)
 
     st.info(
-        f"Active detector: {detector_name} | SNR: {snr_db:.1f} dB | DME-to-signal: {dme_snr_db:.1f} dB | "
-        f"Code lock: {'Yes' if recovered_acq.acquisition_success else 'No'} "
-        f"(error {recovered_acq.code_phase_error_chips:+.2f} chips) | Seed: {seed}"
+        f"Transmitted: PRN {trial.prn_id} | Delay {trial.code_offset} | Doppler {trial.doppler_hz:+.0f} Hz | Bit {trial.data_bit:+d}  ||  "
+        f"Recovered: PRN {recovered_acq.detected_prn_id} | Delay {recovered_acq.detected_offset_samples} | "
+        f"Doppler {recovered_acq.detected_doppler_hz:+.0f} Hz | Bit {recovered_acq.detected_data_bit:+d}"
     )
+
     overview, recovery_tab, evidence, comparison = st.tabs(["Signal overview", "NavIC recovery", "Wavelet evidence", "Detector comparison"])
     with overview:
         left, right = st.columns(2)
@@ -230,10 +235,6 @@ def main() -> None:
             st.plotly_chart(waveform_figure(trial, mask, detector_name), use_container_width=True)
     with recovery_tab:
         st.plotly_chart(recovery_figure(unmitigated_acq, recovered_acq, oracle_acq), use_container_width=True)
-        st.caption(
-            f"Despread prompt correlator output(s) after blanking: {[round(float(v), 3) for v in prompt_symbols]} "
-            f"(ideal clean = 1.000; peak-to-sidelobe ratio improved from {unmitigated_acq.peak_to_next_ratio:.2f} to {recovered_acq.peak_to_next_ratio:.2f})."
-        )
     with evidence:
         st.plotly_chart(evidence_figure(trial, score, mask, f"{detector_name} evidence"), use_container_width=True)
         st.plotly_chart(feature_figure(trial), use_container_width=True)

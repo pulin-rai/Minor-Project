@@ -1,7 +1,7 @@
 import numpy as np
 
-from dme_sim.core import SimulationConfig, amplitude_detector, generate_trial
-from dme_sim.receiver import acquire_navic_signal, despread_prompt, make_prn_replica, recover_navic_signal
+from dme_sim.core import SimulationConfig, amplitude_detector, apply_blanking, generate_trial, gold_code
+from dme_sim.receiver import acquire_navic_signal, blind_acquire_navic, despread_prompt, make_prn_replica, recover_navic_signal
 
 
 def test_make_prn_replica_expands_chips():
@@ -106,4 +106,36 @@ def test_acquire_short_window_with_arbitrary_code_offset():
     assert acq.acquisition_success
     assert acq.code_phase_error_samples == 0
     assert acq.prompt_amplitude_ratio > 0.8
+
+
+def test_blind_acquire_finds_unknown_prn_offset_doppler_and_bit():
+    config = SimulationConfig(samples=4096, if_frequency=25_000.0)
+    rng = np.random.default_rng(77)
+    trial = generate_trial(
+        config,
+        rng,
+        snr_db=-10.0,
+        dme_snr_db=24.0,
+        prn_id=3,
+        code_offset=1842,
+        doppler_hz=-2250.0,
+        data_bit=-1,
+        use_gold_code=True,
+    )
+    blanked = apply_blanking(trial.received, trial.truth_mask)
+    prn_codes = {pid: gold_code(pid, config.code_length) for pid in range(1, 5)}
+
+    res = blind_acquire_navic(
+        blanked,
+        prn_codes,
+        config.sample_rate,
+        config.chip_rate,
+        config.if_frequency,
+    )
+
+    assert res.detected_prn_id == 3
+    assert abs(res.detected_offset_samples - 1842) <= 2
+    assert abs(res.detected_doppler_hz - (-2250.0)) <= 200.0
+    assert res.detected_data_bit == -1
+    assert res.prn_scan_scores[3] > res.prn_scan_scores[1] * 1.8
 

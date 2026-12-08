@@ -9,6 +9,14 @@ import pywt
 
 from .dme import DMEConfig, generate_dme_interference
 
+# Standard 10-bit Gold code G2 phase-selector tap pairs (1-indexed) for PRN IDs 1..32.
+_GOLD_TAPS: dict[int, tuple[int, int]] = {
+    1: (2, 6), 2: (3, 7), 3: (4, 8), 4: (5, 9), 5: (1, 9), 6: (2, 10), 7: (1, 8), 8: (2, 9),
+    9: (3, 10), 10: (2, 3), 11: (3, 4), 12: (5, 6), 13: (6, 7), 14: (7, 8), 15: (8, 9), 16: (9, 10),
+    17: (1, 4), 18: (2, 5), 19: (3, 6), 20: (4, 7), 21: (5, 8), 22: (6, 9), 23: (1, 3), 24: (4, 6),
+    25: (5, 7), 26: (6, 8), 27: (7, 9), 28: (8, 10), 29: (1, 6), 30: (2, 7), 31: (3, 8), 32: (4, 9),
+}
+
 
 @dataclass(frozen=True)
 class SimulationConfig:
@@ -38,10 +46,36 @@ class Trial:
     truth_mask: np.ndarray
     truth_events: list[tuple[int, int]]
     code: np.ndarray
+    prn_id: int = 1
+    code_offset: int = 0
+    doppler_hz: float = 0.0
+    data_bit: int = 1
 
 
 def make_code(config: SimulationConfig, rng: np.random.Generator) -> np.ndarray:
     return rng.choice(np.array([-1.0, 1.0]), size=config.code_length)
+
+
+def gold_code(prn_id: int = 1, code_length: int = 1023) -> np.ndarray:
+    """Generate a deterministic standard 1023-chip Gold code (+1 / -1) for a PRN ID."""
+    if code_length != 1023 or prn_id not in _GOLD_TAPS:
+        rng = np.random.default_rng(10000 + prn_id)
+        return rng.choice(np.array([-1.0, 1.0]), size=code_length)
+    tap_a, tap_b = _GOLD_TAPS[prn_id]
+    g1 = np.ones(10, dtype=np.int8)
+    g2 = np.ones(10, dtype=np.int8)
+    chips = np.empty(1023, dtype=np.float64)
+    for idx in range(1023):
+        out_g1 = g1[9]
+        out_g2 = g2[tap_a - 1] ^ g2[tap_b - 1]
+        chips[idx] = -1.0 if (out_g1 ^ out_g2) else 1.0
+        fb1 = g1[2] ^ g1[9]
+        fb2 = g2[1] ^ g2[2] ^ g2[5] ^ g2[7] ^ g2[8] ^ g2[9]
+        g1[1:] = g1[:-1]
+        g1[0] = fb1
+        g2[1:] = g2[:-1]
+        g2[0] = fb2
+    return chips
 
 
 def generate_trial(
@@ -49,13 +83,27 @@ def generate_trial(
     rng: np.random.Generator,
     snr_db: float,
     dme_snr_db: float,
+    prn_id: int | None = None,
+    code_offset: int = 0,
+    doppler_hz: float = 0.0,
+    data_bit: int = 1,
+    use_gold_code: bool = False,
 ) -> Trial:
-    code = make_code(config, rng)
-    chips = np.resize(code, int(np.ceil(config.samples / (config.sample_rate / config.chip_rate))))
-    spreading = np.repeat(chips, int(config.sample_rate / config.chip_rate))[: config.samples]
+    resolved_prn = int(prn_id) if prn_id is not None else 1
+    if use_gold_code or prn_id is not None:
+        code = gold_code(resolved_prn, config.code_length)
+    else:
+        code = make_code(config, rng)
+
+    samples_per_chip = int(round(config.sample_rate / config.chip_rate))
+    replica = np.repeat(code, samples_per_chip)
+    shifted_replica = np.roll(replica, code_offset % replica.size)
+    spreading = np.resize(shifted_replica, config.samples).astype(np.float64)
+
     time = np.arange(config.samples) / config.sample_rate
-    clean = spreading * np.cos(2 * np.pi * config.if_frequency * time)
-    signal_power = np.mean(clean**2)
+    carrier_freq = config.if_frequency + doppler_hz
+    clean = float(data_bit) * spreading * np.cos(2 * np.pi * carrier_freq * time)
+    signal_power = float(np.mean(clean**2))
     noise_power = signal_power / (10 ** (snr_db / 10))
     received = clean + rng.normal(0.0, np.sqrt(noise_power), config.samples)
 
@@ -78,7 +126,17 @@ def generate_trial(
         rng=rng,
     )
     received += dme_waveform
-    return Trial(clean, received, truth_mask, truth_events, code)
+    return Trial(
+        clean=clean,
+        received=received,
+        truth_mask=truth_mask,
+        truth_events=truth_events,
+        code=code,
+        prn_id=resolved_prn,
+        code_offset=code_offset % replica.size,
+        doppler_hz=float(doppler_hz),
+        data_bit=int(1 if data_bit >= 0 else -1),
+    )
 
 
 def _robust_threshold(values: np.ndarray, scale: float = 6.0) -> float:
